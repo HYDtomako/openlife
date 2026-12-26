@@ -46,7 +46,7 @@ npm run build
 npm start
 ```
 
-Then open [http://127.0.0.1:4317](http://127.0.0.1:4317). On Windows, you can also start via `OpenLife.cmd` and stop via `Stop-OpenLife.cmd` (or `node launcher.mjs --stop`).
+On Windows, you can also double-click **OpenLife.cmd** to start and open the local workbench automatically, and stop it with **Stop-OpenLife.cmd** (or `node launcher.mjs --stop`).
 
 ### Prerequisite: Local AI CLI Engine
 

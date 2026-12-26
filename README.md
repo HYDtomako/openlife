@@ -46,7 +46,7 @@ npm run build
 npm start
 ```
 
-启动后在浏览器访问 [http://127.0.0.1:4317](http://127.0.0.1:4317)。Windows 用户也可以直接双击 **OpenLife.cmd** 启动、双击 **Stop-OpenLife.cmd**（或运行 `node launcher.mjs --stop`）停止服务。
+Windows 用户可直接双击 **OpenLife.cmd** 自动启动并打开本地工作台；停止服务可双击 **Stop-OpenLife.cmd** 或运行 `node launcher.mjs --stop`。
 
 ### 前置要求：本机 AI CLI 引擎
 
