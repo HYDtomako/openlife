@@ -1,0 +1,48 @@
+{
+  "name": "openlife",
+  "version": "0.1.0",
+  "description": "Local-first personal AI workbench for Windows with multi-CLI engine support, living memory, proactive check-ins, and safe self-editing.",
+  "license": "MIT",
+  "homepage": "https://github.com/HYDtomako/openlife#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HYDtomako/openlife.git"
+  },
+  "bugs": {
+    "url": "https://github.com/HYDtomako/openlife/issues"
+  },
+  "type": "module",
+  "keywords": [
+    "ai",
+    "agent",
+    "workbench",
+    "local-first",
+    "sqlite",
+    "electron",
+    "codex",
+    "claude-code",
+    "self-editing"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && node supervisor.mjs",
+    "test": "node --test \"tests/*.test.mjs\"",
+    "desktop:dev": "node build.mjs && npm --prefix desktop run dev",
+    "desktop:pack": "node build.mjs && npm --prefix desktop run pack",
+    "desktop:dist": "node build.mjs && npm --prefix desktop run dist"
+  },
+  "dependencies": {
+    "@obelisk-apps/cli": "0.5.0",
+    "lucide-react": "^0.577.0",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.3"
+  }
+}
