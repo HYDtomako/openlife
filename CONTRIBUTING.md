@@ -29,20 +29,6 @@ Stop the running background web service:
 node launcher.mjs --stop
 ```
 
-### Desktop App (Electron)
-
-```bash
-npm --prefix desktop ci
-npm run desktop:dev
-```
-
-Package Windows builds when needed:
-
-```bash
-npm run desktop:pack   # unpacked directory
-npm run desktop:dist   # Windows NSIS installer
-```
-
 > Tip: Use a separate `OPENLIFE_DATA` directory during development or testing so you do not touch your personal workbench data, e.g. `OPENLIFE_DATA=./.dev-data npm start`.
 
 ## Project Structure
@@ -55,7 +41,6 @@ npm run desktop:dist   # Windows NSIS installer
   - `evolution.mjs`, `trial.mjs`, `git.mjs`, `versions.mjs`, `features.mjs` — Isolated self-evolution workflow, `--permission` rehearsal, test gate, and rollback
   - `tools.mjs`, `mcp.mjs`, `github.mjs`, `history.mjs` — Local MCP tool bridge, SSRF-protected web tools, GitHub integration, and optional Obelisk history search
 - `web/` — React 19 frontend bundled with `esbuild` (`build.mjs`)
-- `desktop/` — Electron desktop wrapper with tray controls and bundled Node.js 24 runtime
 - `tests/` — Automated tests runnable with `npm test`
 
 ## Pull Request Guidelines
@@ -63,4 +48,4 @@ npm run desktop:dist   # Windows NSIS installer
 1. Keep changes focused and well-scoped.
 2. Add or update unit tests in `tests/` for backend logic, security boundaries, or runtime behavior changes.
 3. Run `npm run build` and `npm test` before opening a PR and ensure all checks pass.
-4. Do not commit local data (`data/`, `*.sqlite`), build outputs (`dist/`, `desktop/release/`), or personal credentials.
+4. Do not commit local data (`data/`, `*.sqlite`), build outputs (`dist/`), or personal credentials.

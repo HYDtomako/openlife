@@ -23,20 +23,13 @@ OpenLife 是一个运行在你自己电脑上的个人 AI 工作台：直接和�
 - **卡片式协作，而不只是线性聊天**：围绕 `会话`、`建议`、`日历`、`配置` 四个视图组织日常工作，支持多助手分工、定时任务、目标复盘与分级主动提醒。
 - **复用本机 AI CLI，无需重复付费或配置云端中转**：自动检测并调用本机已安装登录的 **Codex CLI** (`codex`)、**Claude Code** (`claude`) 或 **Antigravity CLI** (`agy` / `antigravity`)，可在配置页随时重新检测与切换默认引擎。
 - **工作台自进化（默认开启，可随时关闭）**：直接用自然语言让助手调整界面或扩展专属小模块。所有源码修改都在隔离的 Git worktree 中完成，依次经过静态校验、Node.js `--permission` 沙箱两次试运行与自动化回归测试，并在卡片上经你确认后热切换生效；若不希望助手修改源码，可在「配置」中一键关闭。
-- **安全的回滚与出厂重置**：异常启动自动回滚到上一个稳定版本；系统托盘随时提供「撤销上次源码修改（回滚稳定版）」和「重置程序到出厂基线（保留数据）」，个人数据完整保留。
+- **安全的回滚与出厂重置**：异常启动自动回滚到上一个稳定版本；配置页可以「撤销上次源码改动」回到上一版，个人数据完整保留。
 - **本地活记忆与可选跨工具检索**：助手会静默维护结构化的 Markdown 活记忆（区分助手专属与全局共享，支持撤销）；可选开启 [Obelisk](https://www.npmjs.com/package/@obelisk-apps/cli) 检索过往跨工具会话上下文（未安装不影响正常使用）。
-- **零遥测、纯本地**：桌面应用内置 Node.js 24 运行时，开箱即用；不上传任何统计或心跳数据。
+- **零遥测、纯本地**：只监听 `127.0.0.1`，数据全部保存在本机；不上传任何统计或心跳数据。
 
 ## 快速开始
 
-### 方式一：Windows 桌面应用（推荐）
-
-1. 前往本仓库的 **[GitHub Releases](https://github.com/HYDtomako/openlife/releases)** 页面下载最新安装包 `OpenLife-Setup-x.x.x.exe`（或免安装压缩包）。
-   > 提示：由于当前版本尚未购买商业代码签名证书，Windows SmartScreen 首次运行时可能会弹出风险提示，点击「更多信息 → 仍要运行」即可；若更倾向透明运行，也可使用下方方式二从源码启动。
-2. 安装并启动后，OpenLife 会自动初始化全新本地工作台与默认助手 `chef`，并自动检测本机已安装的 AI CLI 引擎。
-3. 关闭窗口后应用会最小化到系统托盘，后台定时任务与主动提醒继续运行；右键托盘图标可一键打开、回滚版本、重置基线或完全退出。
-
-### 方式二：从源码运行（网页模式）
+### 从源码运行（网页模式）
 
 前置要求：**Node.js >= 24**、**Git**。
 
@@ -75,12 +68,12 @@ OpenLife 通过本机已安装并登录的 AI 命令行工具完成推理与执�
   - Linux：`${XDG_DATA_HOME:-~/.local/share}/openlife/data/`
   - 可通过环境变量 `OPENLIFE_DATA` 自定义数据目录（开发调试或演示录屏时推荐隔离目录）。
 - **备份数据**：备份前请先完全退出 OpenLife，再复制整个 `data` 目录。
-- **回滚或重置程序（保留个人数据）**：
-  - 托盘右键选择「撤销上次源码修改（回滚稳定版）」，或双击 **Undo-OpenLife.cmd**。
-  - 若需恢复到安装包初始代码，可在托盘选择「重置程序到出厂基线（保留数据）」，该操作会清空已演化的后端模块、自进化依赖和临时工作区，同时完整保留所有个人数据。
-- **作为新用户彻底从零开始**：先完全退出 OpenLife（托盘右键「退出 OpenLife」或运行 `node launcher.mjs --stop`），再删除整个 `%LOCALAPPDATA%\OpenLife` 目录后重新启动。
+- **回滚程序（保留个人数据）**：
+  - 配置页「本机与恢复」里点「撤销上次源码改动」，或双击 **Undo-OpenLife.cmd**。
+  - 需要回到出厂基线时，用仓库当前版本的文件覆盖程序目录即可（自进化产生的临时工作区会被清掉），个人数据不受影响。
+- **作为新用户彻底从零开始**：先运行 `node launcher.mjs --stop` 停掉服务，再删除整个 `%LOCALAPPDATA%\OpenLife` 目录后重新启动。
 
-## 本地开发与桌面打包
+## 本地开发
 
 需要 **Node.js >= 24**：
 
@@ -90,13 +83,6 @@ npm ci
 npm run build
 npm test
 
-# 启动桌面端开发模式（需先安装 desktop/ 依赖）
-npm --prefix desktop ci
-npm run desktop:dev
-
-# 打包 Windows 桌面应用
-npm run desktop:pack   # 输出免安装目录 desktop/release/win-unpacked
-npm run desktop:dist   # 输出安装包 desktop/release/OpenLife-Setup-0.1.0.exe
 ```
 
 更多目录结构与协作说明请查看 [CONTRIBUTING.md](CONTRIBUTING.md)。
@@ -105,13 +91,13 @@ npm run desktop:dist   # 输出安装包 desktop/release/OpenLife-Setup-0.1.0.ex
 
 OpenLife 的卡片式多助手交互形态、审批门禁以及“工作台可自我编辑进化”的产品理念，深受 [Matt Abate](https://mattabate.com) 开源的 **[mattabate/life-distributable](https://github.com/mattabate/life-distributable)**（MIT License）的启发，在此向原作者致谢。
 
-在此灵感之上，OpenLife 采用完全独立的 **Node.js 24 + SQLite + React 19 + Electron** 技术栈实现，并围绕个人本地使用体验加入了以下自有设计与差异化特性：
+在此灵感之上，OpenLife 采用完全独立的 **Node.js 24 + SQLite + React 19** 技术栈实现，并围绕个人本地使用体验加入了以下自有设计与差异化特性：
 
 | 维度 | `life-distributable` | `OpenLife` |
 | --- | --- | --- |
-| 运行环境与门槛 | 面向 Mac / Linux 常驻主机 + Tailscale + iOS/Mac 原生端（需 Xcode / Apple Developer 账号） | **Windows 优先，开箱即用**：内置 Node 24 的 Electron 桌面端，免 Tailscale，几分钟即可体验 |
+| 运行环境与门槛 | 面向 Mac / Linux 常驻主机 + Tailscale + iOS/Mac 原生端（需 Xcode / Apple Developer 账号） | **Windows 优先，开箱即用**：纯本机网页工作台，免 Tailscale，几分钟即可体验 |
 | AI 引擎支持 | 基于 Claude Code | 自动检测并支持 **Codex CLI / Claude Code / Antigravity CLI** 多引擎切换 |
-| 自进化安全流 | 会话直接落地本地提交并重启构建 | 隔离 Git worktree + Node `--permission` 沙箱双次试运行 + 回归测试 + 卡片人工确认 + 托盘一键回滚与出厂重置，且支持配置页一键关闭 |
+| 自进化安全流 | 会话直接落地本地提交并重启构建 | 隔离 Git worktree + Node `--permission` 沙箱双次试运行 + 回归测试 + 卡片人工确认 + 配置页一键撤销回滚，且支持一键关闭 |
 | 记忆与隐私 | 专注远程协作与可选统计心跳 | 内置 Markdown 活记忆 + 可选 Obelisk 跨工具历史检索，**纯本机 `127.0.0.1`、零遥测** |
 
 > 注：OpenLife 为独立开源项目，与 `mattabate/life-distributable` 及其作者无官方隶属关系。

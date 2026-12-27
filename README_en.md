@@ -16,27 +16,20 @@
 
 OpenLife is a local-first personal AI workbench that runs directly on your computer. Talk to your default coordinator assistant (`chef`) or a team of specialized assistants, review outcomes and confirmations on focused cards, and manage goals, schedules, and living memory—all stored locally in SQLite and Markdown on `127.0.0.1`, with no cloud backend and zero telemetry.
 
-> **Status**: OpenLife is an early `v0.1.0` open-source release. It is currently **Windows-first** (the primary UI is in Chinese, with Electron packaging tuned for Windows 10/11). Contributions for **macOS / Linux** support and localization are warmly welcome.
+> **Status**: OpenLife is an early `v0.1.0` open-source release. It is currently **Windows-first** (the primary UI is in Chinese; Windows 10/11 tested). Contributions for **macOS / Linux** support and localization are warmly welcome.
 
 ## Highlights
 
 - **Cards, not noisy chat threads**: Organized around `Sessions`, `Suggestions`, `Calendar`, and `Settings`, supporting multi-assistant delegation, scheduled jobs, goal reviews, and tiered proactive check-ins.
 - **Bring your own local AI CLI**: Automatically detects and uses local CLIs you are already signed in to—**Codex CLI** (`codex`), **Claude Code** (`claude`), or **Antigravity CLI** (`agy` / `antigravity`)—with live engine re-detection and switching in Settings.
 - **Safe self-editing workbench (enabled by default, toggleable anytime)**: Ask your assistant to tweak the UI or build custom personal modules. Edits are prepared in an isolated git worktree, statically validated, rehearsed twice in a disposable data directory under Node.js `--permission` filesystem restrictions, verified by automated tests, and applied only after you confirm on a card. Prefer a static app? Turn self-editing off with one toggle in Settings.
-- **Built-in rollback & factory reset**: Failed updates automatically roll back to the previous stable version. The system tray also offers one-click **Undo last source change** and **Reset to factory baseline (keep data)** without touching your personal database.
+- **Built-in rollback**: Failed updates automatically roll back to the previous stable version. The Settings page also offers one-click **Undo last source change** without touching your personal database.
 - **Local living memory & optional cross-tool history**: Assistants silently maintain structured Markdown memory (both bot-scoped and shared, with undo support) and can optionally query past cross-tool sessions via [Obelisk](https://www.npmjs.com/package/@obelisk-apps/cli).
-- **Zero telemetry, bundled desktop runtime**: The Windows desktop installer bundles Node.js 24 so you can get started in minutes, and OpenLife sends no analytics or heartbeats.
+- **Zero telemetry, local-only**: Listens on `127.0.0.1` only; all data stays on your machine and OpenLife sends no analytics or heartbeats.
 
 ## Quick Start
 
-### Option 1: Windows Desktop App (Recommended)
-
-1. Download the latest `OpenLife-Setup-x.x.x.exe` (or portable build) from **[GitHub Releases](https://github.com/HYDtomako/openlife/releases)**.
-   > Note: Because builds are not yet code-signed, Windows SmartScreen may show a warning on first launch (`More info → Run anyway`). You can also inspect and run directly from source below.
-2. Launch OpenLife—it initializes a clean local workbench with the default assistant `chef` and automatically detects installed local AI CLIs.
-3. Closing the window minimizes OpenLife to the system tray so schedules and proactive check-ins keep running. Right-click the tray icon to open, roll back, reset to baseline, or quit completely.
-
-### Option 2: Run from Source (Web Mode)
+### Run from Source (Web Mode)
 
 Prerequisites: **Node.js >= 24** and **Git**.
 
@@ -75,9 +68,9 @@ See [SECURITY.md](SECURITY.md) for the full security model and vulnerability rep
   - Linux: `${XDG_DATA_HOME:-~/.local/share}/openlife/data/`
   - Override anytime via `OPENLIFE_DATA=/path/to/data` (useful for development or clean demo environments).
 - **Backup**: Quit OpenLife completely, then copy the entire `data` directory.
-- **Rollback / Reset**: Use the system tray menu (**Undo last source change** / **Reset to factory baseline**) or run `Undo-OpenLife.cmd`. Both preserve all personal data.
+- **Rollback**: Use **Undo last source change** in Settings or run `Undo-OpenLife.cmd`. Personal data is preserved.
 
-## Development & Packaging
+## Development
 
 Requires **Node.js >= 24**:
 
@@ -85,14 +78,6 @@ Requires **Node.js >= 24**:
 npm ci
 npm run build
 npm test
-
-# Electron desktop development
-npm --prefix desktop ci
-npm run desktop:dev
-
-# Package Windows desktop builds
-npm run desktop:pack
-npm run desktop:dist
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture details and contribution guidelines.
@@ -101,13 +86,13 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture details and contribution
 
 OpenLife's card-based multi-agent workflow, approval gates, and self-editing workbench philosophy are heavily inspired by **[mattabate/life-distributable](https://github.com/mattabate/life-distributable)** by [Matt Abate](https://mattabate.com) (MIT License). Huge thanks for the original design inspiration.
 
-Building on that inspiration, OpenLife is an independent implementation written on **Node.js 24 + SQLite + React 19 + Electron**, with its own architecture and design choices:
+Building on that inspiration, OpenLife is an independent implementation written on **Node.js 24 + SQLite + React 19**, with its own architecture and design choices:
 
 | Area | `life-distributable` | `OpenLife` |
 | --- | --- | --- |
-| Platform & setup | Always-on Mac/Linux hub + Tailscale + native Apple apps (requires Xcode / Apple Developer account) | **Windows-first, out of the box**: Electron desktop app with bundled Node 24, no Tailscale required |
+| Platform & setup | Always-on Mac/Linux hub + Tailscale + native Apple apps (requires Xcode / Apple Developer account) | **Windows-first, out of the box**: local web workbench, no Tailscale required |
 | AI engines | Built on Claude Code | Auto-detects and switches across **Codex CLI**, **Claude Code**, and **Antigravity CLI** |
-| Self-editing flow | Sessions land commits locally and rebuild | Isolated git worktree + Node `--permission` dual rehearsal + automated tests + approval card + tray rollback/factory reset + one-click toggle to disable |
+| Self-editing flow | Sessions land commits locally and rebuild | Isolated git worktree + Node `--permission` dual rehearsal + automated tests + approval card + settings-page undo/rollback + one-click toggle to disable |
 | Memory & privacy | Tailscale remote access with optional usage heartbeat | Built-in Markdown living memory + optional Obelisk cross-tool history search; **loopback-only (`127.0.0.1`), zero telemetry** |
 
 > Note: OpenLife is an independent open-source project and is not affiliated with `mattabate/life-distributable` or its author.
