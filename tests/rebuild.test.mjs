@@ -120,7 +120,6 @@ const { isLost } = await import('../lib/conversation.mjs')
 const { startBridge } = await import('../lib/mcp.mjs')
 const { createWorkspace, inspectWorkspace } = await import('../lib/git.mjs')
 const { prepareChange } = await import('../lib/evolution.mjs')
-const { historyStatus, refreshHistory, recall } = await import('../lib/history.mjs')
 
 const HEALTH_BOT_ID = HABIT_BOT_ID
 
@@ -1280,7 +1279,7 @@ test('16. refreshEngines mutates installed live, preferredEngine follows priorit
     }))
     assert.equal(preferredEngine(), 'codex')
 
-    // Verify seed(defaultEngine) uses passed engine and defaults allowSelfEdit/obeliskEnabled to true
+    // Verify seed(defaultEngine) uses passed engine and defaults allowSelfEdit to true
     const prevSettings = get('settings', 'main')
     const prevAssistant = get('bots', 'assistant')
     drop('settings', 'main')
@@ -1289,7 +1288,6 @@ test('16. refreshEngines mutates installed live, preferredEngine follows priorit
     assert.equal(get('bots', 'assistant').name, 'chef')
     assert.equal(get('bots', 'assistant').engine, 'antigravity')
     assert.equal(get('settings', 'main').allowSelfEdit, true)
-    assert.equal(get('settings', 'main').obeliskEnabled, true)
     // Restore original test records
     put('settings', prevSettings)
     put('bots', prevAssistant)
@@ -1301,31 +1299,6 @@ test('16. refreshEngines mutates installed live, preferredEngine follows priorit
       gh: savedSnapshot.gh ? ['gh'] : undefined,
     }))
   }
-})
-
-test('17. obeliskEnabled: false disables history cleanly without spawning CLI', async () => {
-  assert.equal(settings().obeliskEnabled, true)
-  manage('settings', { obeliskEnabled: false })
-  assert.equal(settings().obeliskEnabled, false)
-
-  const st = historyStatus()
-  assert.equal(st.enabled, false)
-  assert.equal(st.available, false)
-  assert.equal(st.indexed, false)
-  assert.equal(st.busy, false)
-
-  const refreshed = await refreshHistory()
-  assert.equal(refreshed.enabled, false)
-  assert.equal(refreshed.skipped, true)
-
-  const botWithProj = { ...get('bots', 'assistant'), historyProject: tempData }
-  await assert.rejects(
-    () => recall(botWithProj, { source: 'obelisk', query: 'hello' }),
-    /已关闭跨工具历史对话检索/,
-  )
-
-  manage('settings', { obeliskEnabled: true })
-  assert.equal(settings().obeliskEnabled, true)
 })
 
 test.after(() => {

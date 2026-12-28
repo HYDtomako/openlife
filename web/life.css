@@ -1240,13 +1240,6 @@
   font-size: 12.5px;
   color: #777d88;
 }
-.sInlineRow.sInlineTop {
-  align-items: flex-start;
-}
-.sInlineRow .sTextarea.sHistoryInput {
-  flex: 1;
-  min-height: 60px;
-}
 .life .topbar .wordmark:hover {
   background: transparent;
 }

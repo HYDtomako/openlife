@@ -39,7 +39,7 @@ node launcher.mjs --stop
   - `agent.mjs`, `conversation.mjs`, `engines.mjs` — Multi-engine CLI adapters and assistant orchestration
   - `domain.mjs`, `store.mjs`, `memory.mjs`, `goals.mjs`, `checkins.mjs` — SQLite storage, Markdown living memory, goals, schedules, and proactive check-ins
   - `evolution.mjs`, `trial.mjs`, `git.mjs`, `versions.mjs`, `features.mjs` — Isolated self-evolution workflow, `--permission` rehearsal, test gate, and rollback
-  - `tools.mjs`, `mcp.mjs`, `github.mjs`, `history.mjs` — Local MCP tool bridge, SSRF-protected web tools, GitHub integration, and optional Obelisk history search
+  - `tools.mjs`, `mcp.mjs`, `github.mjs` — Local MCP tool bridge, SSRF-protected web tools, and GitHub integration
 - `web/` — React 19 frontend bundled with `esbuild` (`build.mjs`)
 - `tests/` — Automated tests runnable with `npm test`
 
