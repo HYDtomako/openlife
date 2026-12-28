@@ -1,4 +1,3 @@
-import { historyStatus, refreshHistory } from './lib/history.mjs'
 import { closeConversations } from './lib/conversation.mjs'
 import { sessionView, resetSession } from './lib/continuity.mjs'
 import { migrateLegacyMemory, memorySnapshot } from './lib/memory.mjs'
@@ -88,7 +87,6 @@ function snapshot() {
     const report = get('goalReviews', g.id + '/review')
     return { ...g, lastReview: report?.checked, digest: report?.digest, reviews: report?.history }
   })
-  data.historyStatus = historyStatus()
   data.watches = all('watches').filter((w) => w.account === settings().github)
   data.features = featureState()
   data.featureMeta = featureCatalog()
@@ -436,15 +434,6 @@ async function act({ type, data = {} }) {
   }
   if (type === 'refreshAgyUsage') return refreshAgyUsage(true)
   if (type === 'resetSession') return resetSession(data.bot, { keepMemo: !!data.keepMemo })
-  if (type === 'refreshHistory') {
-    check(settings().obeliskEnabled !== false, '已关闭跨工具历史对话检索，如需更新索引请先在配置中开启')
-    check(
-      all('bots').some((b) => !b.paused && b.historyProject),
-      '请先在助手配置中授权项目',
-    )
-    const status = await refreshHistory()
-    return { indexed: !!status?.indexed, ...status }
-  }
   if (type === 'connect') {
     check(installed.gh, '请先安装 GitHub CLI')
     let account

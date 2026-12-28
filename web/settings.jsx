@@ -276,7 +276,6 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
   const [role, setRole] = useState(bot?.role || '')
   const [engine, setEngine] = useState(defaultEngine)
   const [model, setModel] = useState(bot?.model || '')
-  const [historyProject, setHistoryProject] = useState(bot?.historyProject || '')
   const [github, setGithub] = useState(!!bot?.github)
   const [proactive, setProactive] = useState(bot ? bot.proactive !== false : true)
   const [checkinCadence, setCheckinCadence] = useState(bot?.checkinCadence || '2d')
@@ -291,7 +290,6 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
       role !== (bot.role || '') ||
       engine !== (bot.engine || 'codex') ||
       model !== (bot.model || '') ||
-      historyProject !== (bot.historyProject || '') ||
       github !== !!bot.github ||
       proactive !== (bot.proactive !== false) ||
       checkinCadence !== (bot.checkinCadence || '2d')
@@ -313,7 +311,6 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
       role: role.trim(),
       engine,
       model: model.trim(),
-      historyProject: historyProject.trim(),
       github,
       proactive,
       checkinCadence,
@@ -534,61 +531,6 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
         </div>
       )}
 
-      <div className="sGroup">
-        <div className="sGroupBar">
-          <span className="sGroupTitle">外部会话检索（可选）</span>
-          <span className="sGroupHint">
-            {state.settings?.obeliskEnabled === false
-              ? '已在通用设置中关闭'
-              : state.historyStatus?.available === false
-                ? '可选组件未就绪'
-                : 'Obelisk'}
-          </span>
-        </div>
-        <div className="sCard">
-          <div className="sField">
-            <div className="sFieldHead">
-              <label className="sFieldLabel" htmlFor="bot-history">
-                Obelisk 项目目录
-              </label>
-              <span className="sGroupHint">选填 · 可填多个目录（每行一个或逗号分隔），自动包含子目录</span>
-            </div>
-            <div className="sInlineRow sInlineTop">
-              <textarea
-                id="bot-history"
-                className="sTextarea sHistoryInput"
-                rows={2}
-                value={historyProject}
-                maxLength={2000}
-                placeholder="填写一个或多个项目绝对路径（每行一个或用逗号分隔），自动包含子目录；留空关闭"
-                onChange={(e) => setHistoryProject(e.target.value)}
-              />
-              {bot?.historyProject && state.settings?.obeliskEnabled !== false && state.historyStatus?.available !== false && (
-                <button
-                  type="button"
-                  className="sBtn"
-                  disabled={state.historyStatus?.busy}
-                  onClick={() => act('refreshHistory', {})}
-                >
-                  {state.historyStatus?.busy && <LoaderCircle size={13} className="spin" />}
-                  {state.historyStatus?.indexed ? '刷新索引' : '建立索引'}
-                </button>
-              )}
-            </div>
-            {state.settings?.obeliskEnabled === false && (
-              <div className="sFieldSub">
-                跨工具历史对话检索当前处于关闭状态（可选功能），在「通用与偏好」开启后此处目录将生效。
-              </div>
-            )}
-            {state.settings?.obeliskEnabled !== false && state.historyStatus?.available === false && (
-              <div className="sFieldSub">
-                当前环境暂未检测到本地 Obelisk 检索组件（可选功能），不影响助手的正常对话与记忆。
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
       {!creating && bot?.id && bot.id !== 'assistant' && embedded && (
         <div className="sGroup">
           <div className="sGroupBar">
@@ -643,8 +585,6 @@ function GeneralPane() {
   const quietStart = Number.isInteger(state.settings.quietStart) ? state.settings.quietStart : 2
   const quietEnd = Number.isInteger(state.settings.quietEnd) ? state.settings.quietEnd : 8
   const allowSelfEdit = state.settings?.allowSelfEdit !== false
-  const obeliskEnabled = state.settings?.obeliskEnabled !== false
-  const obeliskUnavailable = state.historyStatus?.available === false
 
   async function saveSettings(key, patch, message) {
     setToggling(key)
@@ -655,7 +595,6 @@ function GeneralPane() {
       quietStart,
       quietEnd,
       allowSelfEdit,
-      obeliskEnabled,
       ...patch,
     })
     setToggling('')
@@ -667,7 +606,6 @@ function GeneralPane() {
       notify: value ? '已开启系统通知' : '已关闭系统通知',
       proactive: value ? '已开启主动跟进' : '已关闭主动跟进',
       allowSelfEdit: value ? '已开启工作台自进化能力' : '已关闭工作台自进化能力',
-      obeliskEnabled: value ? '已开启跨工具历史对话检索（Obelisk）' : '已关闭跨工具历史对话检索（Obelisk）',
     }
     return saveSettings(key, { [key]: value }, labels[key])
   }
@@ -686,7 +624,7 @@ function GeneralPane() {
       <div className="settingsPaneHead">
         <div>
           <h1>通用与偏好</h1>
-          <p className="settingsPaneSub">管理所有助手共享的背景偏好，以及系统提醒、自进化与可选功能。</p>
+          <p className="settingsPaneSub">管理所有助手共享的背景偏好，以及系统提醒与自进化设置。</p>
         </div>
       </div>
 
@@ -771,7 +709,7 @@ function GeneralPane() {
 
       <div className="sGroup">
         <div className="sGroupBar">
-          <span className="sGroupTitle">工作台能力与可选功能</span>
+          <span className="sGroupTitle">工作台能力</span>
         </div>
         <div className="sCard">
           <div className="sRow">
@@ -786,34 +724,6 @@ function GeneralPane() {
               disabled={toggling === 'allowSelfEdit'}
               onChange={(v) => togglePref('allowSelfEdit', v)}
               label="允许助手修改工作台源码（自进化）"
-            />
-          </div>
-          <div className="sRow">
-            <div className="sRowMain">
-              <div className="sRowTitle">
-                跨工具历史对话检索（Obelisk）
-                <span className="sMetaTag">可选功能</span>
-                {!obeliskEnabled ? (
-                  <span className="sPill off">已关闭</span>
-                ) : obeliskUnavailable ? (
-                  <span className="sPill off">未安装组件</span>
-                ) : state.historyStatus?.indexed ? (
-                  <span className="sPill ok">索引就绪</span>
-                ) : null}
-              </div>
-              <div className="sRowDesc">
-                {!obeliskEnabled
-                  ? '可选功能，当前已关闭。开启后可在助手配置中按项目目录检索本机 Codex、Claude Code 与 Antigravity 的历史对话'
-                  : obeliskUnavailable
-                    ? '可选功能；当前环境暂未检测到本地 Obelisk 检索组件，不影响正常对话与记忆'
-                    : '可选功能；开启后可在助手配置中授权项目目录，按关键词检索本机多引擎的历史对话'}
-              </div>
-            </div>
-            <Switch
-              checked={obeliskEnabled}
-              disabled={toggling === 'obeliskEnabled'}
-              onChange={(v) => togglePref('obeliskEnabled', v)}
-              label="跨工具历史对话检索（Obelisk）"
             />
           </div>
         </div>

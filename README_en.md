@@ -24,7 +24,7 @@ OpenLife is a local-first personal AI workbench that runs directly on your compu
 - **Bring your own local AI CLI**: Automatically detects and uses local CLIs you are already signed in to—**Codex CLI** (`codex`), **Claude Code** (`claude`), or **Antigravity CLI** (`agy` / `antigravity`)—with live engine re-detection and switching in Settings.
 - **Safe self-editing workbench (enabled by default, toggleable anytime)**: Ask your assistant to tweak the UI or build custom personal modules. Edits are prepared in an isolated git worktree, statically validated, rehearsed twice in a disposable data directory under Node.js `--permission` filesystem restrictions, verified by automated tests, and applied only after you confirm on a card. Prefer a static app? Turn self-editing off with one toggle in Settings.
 - **Built-in rollback**: Failed updates automatically roll back to the previous stable version. The Settings page also offers one-click **Undo last source change** without touching your personal database.
-- **Local living memory & optional cross-tool history**: Assistants silently maintain structured Markdown memory (both bot-scoped and shared, with undo support) and can optionally query past cross-tool sessions via [Obelisk](https://www.npmjs.com/package/@obelisk-apps/cli).
+- **Local living memory**: Assistants silently maintain structured Markdown memory (both bot-scoped and shared, with undo support).
 - **Zero telemetry, local-only**: Listens on `127.0.0.1` only; all data stays on your machine and OpenLife sends no analytics or heartbeats.
 
 ## Quick Start
@@ -93,7 +93,7 @@ Building on that inspiration, OpenLife is an independent implementation written 
 | Platform & setup | Always-on Mac/Linux hub + Tailscale + native Apple apps (requires Xcode / Apple Developer account) | **Windows-first, out of the box**: local web workbench, no Tailscale required |
 | AI engines | Built on Claude Code | Auto-detects and switches across **Codex CLI**, **Claude Code**, and **Antigravity CLI** |
 | Self-editing flow | Sessions land commits locally and rebuild | Isolated git worktree + Node `--permission` dual rehearsal + automated tests + approval card + settings-page undo/rollback + one-click toggle to disable |
-| Memory & privacy | Tailscale remote access with optional usage heartbeat | Built-in Markdown living memory + optional Obelisk cross-tool history search; **loopback-only (`127.0.0.1`), zero telemetry** |
+| Memory & privacy | Tailscale remote access with optional usage heartbeat | Built-in Markdown living memory; **loopback-only (`127.0.0.1`), zero telemetry** |
 
 > Note: OpenLife is an independent open-source project and is not affiliated with `mattabate/life-distributable` or its author.
 
