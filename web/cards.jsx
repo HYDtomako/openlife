@@ -608,7 +608,7 @@ export function TaskCard({ card, details = false }) {
             停止
           </button>
         )}
-        {(closed || card.applied) && card.target && !card.target.startsWith('page/') && (
+        {(closed || card.applied) && !card.undone && card.target && !card.target.startsWith('page/') && (
           <button className="link" onClick={() => go(card.target)}>
             打开
             <ArrowRight />
@@ -805,7 +805,7 @@ function QuietSession({ bot, past, onContinue }) {
                     撤销
                   </button>
                 )}
-                {c.target && !c.target.startsWith('page/') && (
+                {!c.undone && c.target && !c.target.startsWith('page/') && (
                   <button onClick={() => go(c.target)}>
                     打开
                     <ArrowRight />
