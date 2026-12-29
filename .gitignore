@@ -9,3 +9,6 @@ models/
 .openlife-test-*/
 .openlife-worktrees/
 *.tmp
+desktop/node_modules/
+desktop/release/
+desktop/stage/
