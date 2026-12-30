@@ -1,9 +1,24 @@
+import { initExtensionHost, loadExtensionModule } from './host'
 import { reconnect, SourceReview } from './source'
 import { Sidebar, Topbar } from './navigation'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Component, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Search, ChevronRight, ArrowRight } from 'lucide-react'
-import { AppContext, useApp, Avatar, Empty, Actions, Modal, request, isOpen, isActive } from './ui'
+import { Search, ChevronRight, ArrowRight, AlertTriangle, RefreshCw, Wrench, LoaderCircle } from 'lucide-react'
+import {
+  AppContext,
+  useApp,
+  Avatar,
+  Empty,
+  Actions,
+  Modal,
+  request,
+  isOpen,
+  isActive,
+  clock,
+  dateText,
+  relative,
+  token,
+} from './ui'
 import { Feed, Article } from './cards'
 import { JobForm, GoalForm, Goals, formValues } from './pages'
 import { Settings, BotForm } from './settings'
@@ -12,6 +27,167 @@ import './life.css'
 import { Calendar } from './calendar'
 import './calendar.css'
 import './settings.css'
+
+initExtensionHost({
+  useApp,
+  Article,
+  Empty,
+  Avatar,
+  clock,
+  dateText,
+  relative,
+  token,
+})
+
+class ExtensionErrorBoundary extends Component {
+  constructor(props) {
+    super(props)
+    this.state = { error: null }
+  }
+  static getDerivedStateFromError(error) {
+    return { error }
+  }
+  componentDidUpdate(prevProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
+      this.setState({ error: null })
+    }
+  }
+  render() {
+    if (this.state.error) {
+      return this.props.fallback(this.state.error, () => this.setState({ error: null }))
+    }
+    return this.props.children
+  }
+}
+
+function ExtensionErrorPanel({ ext, error, onRetry }) {
+  const { act, go, botMap, defaultBot, toast } = useApp()
+  const [sending, setSending] = useState(false)
+  const title = ext?.title || ext?.id || '自定义扩展'
+  const message = String(error?.message || error || '页面加载或渲染时出现未知错误')
+  const targetBot =
+    ext?.bot && botMap[ext.bot] && !botMap[ext.bot].paused
+      ? ext.bot
+      : botMap.assistant && !botMap.assistant.paused
+        ? 'assistant'
+        : defaultBot
+
+  async function requestFix() {
+    if (sending) return
+    setSending(true)
+    const prompt = [
+      `扩展页面「${title}」（id: ${ext?.id || 'unknown'}）发生错误，请帮忙排查并修复 extensions/${ext?.id || ''}/ 下的代码：`,
+      '',
+      '错误信息：',
+      message.slice(0, 1500),
+    ].join('\n')
+    const res = await act('send', { bot: targetBot, text: prompt })
+    setSending(false)
+    if (res) {
+      toast('已通知助手修复「' + title + '」')
+      go('bot/' + targetBot)
+    }
+  }
+
+  return (
+    <div className="scroll">
+      <section className="extRecovery">
+        <div className="extRecoveryHead">
+          <span className="extRecoveryIcon">
+            <AlertTriangle size={20} />
+          </span>
+          <div>
+            <h2>扩展页面「{title}」暂时无法显示</h2>
+            <p>
+              该扩展的错误已被安全隔离，不会影响 OpenLife 其他功能的正常使用。你可以让助手自动排查并修复此页面。
+            </p>
+          </div>
+        </div>
+        <pre className="extRecoveryError">{message}</pre>
+        <div className="extRecoveryActions">
+          <button type="button" className="primary" disabled={sending} onClick={requestFix}>
+            {sending ? <LoaderCircle size={14} className="spin" /> : <Wrench size={14} />}
+            让助手修复此页面
+          </button>
+          {onRetry && (
+            <button type="button" className="outline" onClick={onRetry}>
+              <RefreshCw size={14} />
+              重试加载
+            </button>
+          )}
+          <button type="button" className="ghost" onClick={() => go('bot/' + defaultBot)}>
+            返回会话
+          </button>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+function ExtensionView({ ext }) {
+  const [loaded, setLoaded] = useState({ key: '', Comp: null, error: null })
+  const [retryTick, setRetryTick] = useState(0)
+  const loadKey = `${ext.id}:${ext.version || ''}:${ext.hasCss ? '1' : '0'}:${retryTick}`
+
+  useEffect(() => {
+    if (ext.loadError) return
+    let active = true
+    loadExtensionModule(ext)
+      .then((Comp) => {
+        if (active) setLoaded({ key: loadKey, Comp, error: null })
+      })
+      .catch((error) => {
+        if (active) setLoaded({ key: loadKey, Comp: null, error })
+      })
+    return () => {
+      active = false
+    }
+  }, [ext.id, ext.version, ext.hasCss, ext.loadError, loadKey])
+
+  if (ext.loadError) {
+    return <ExtensionErrorPanel ext={ext} error={ext.loadError} />
+  }
+
+  if (loaded.key !== loadKey) {
+    return (
+      <div className="empty">
+        <LoaderCircle size={22} className="spin" />
+        <span>正在加载「{ext.title || ext.id}」…</span>
+      </div>
+    )
+  }
+
+  if (loaded.error || !loaded.Comp) {
+    return (
+      <ExtensionErrorPanel
+        ext={ext}
+        error={loaded.error || new Error('未能加载扩展页面组件')}
+        onRetry={() => setRetryTick((n) => n + 1)}
+      />
+    )
+  }
+
+  const Comp = loaded.Comp
+  return (
+    <ExtensionErrorBoundary
+      resetKey={loadKey}
+      fallback={(error, reset) => (
+        <ExtensionErrorPanel
+          ext={ext}
+          error={error}
+          onRetry={() => {
+            reset()
+            setRetryTick((n) => n + 1)
+          }}
+        />
+      )}
+    >
+      <div className="extPageHost" data-ext-id={ext.id}>
+        <Comp ext={ext} />
+      </div>
+    </ExtensionErrorBoundary>
+  )
+}
 
 const modalTitles = {
   rollback: '撤销源码改动',
@@ -332,6 +508,13 @@ function App() {
   const session = route === 'inbox' || route === 'bot'
   const active = route === 'bot' ? botMap[id]?.id || defaultBot : defaultBot
   const feed = ['history', 'later', 'suggestions'].includes(route) || session
+  const extensions = state.extensions || []
+  const matchedExt =
+    (route === 'ext' && id && extensions.find((e) => e.id === id)) ||
+    extensions.find((e) => {
+      const r = typeof e.route === 'string' ? e.route.replace(/^\/+/, '') : ''
+      return r && (path === r || route === r)
+    })
   const view =
     route === 'calendar' ? (
       <Calendar day={id} />
@@ -342,10 +525,22 @@ function App() {
         id={session ? active : id}
       />
     ) : route === 'settings' ? (
-      <Settings />
+      <Settings initialSection={id} />
+    ) : route === 'goals' ? (
+      <div className="scroll">
+        <Goals />
+      </div>
+    ) : matchedExt ? (
+      matchedExt.hasPage || matchedExt.loadError ? (
+        <ExtensionView key={matchedExt.id} ext={matchedExt} />
+      ) : (
+        <div className="scroll">
+          <Empty>该扩展暂未提供独立页面</Empty>
+        </div>
+      )
     ) : (
       <div className="scroll">
-        {route === 'goals' ? <Goals /> : <Empty>页面不存在</Empty>}
+        <Empty>页面不存在</Empty>
       </div>
     )
   return (

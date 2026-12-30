@@ -1,5 +1,6 @@
+import { useEffect, useRef, useState } from 'react'
 import { useApp, isOpen, isActive, isVisibleActive, IconButton, relative, clock, dateText } from './ui'
-import { PanelLeft, History, Clock3, Search } from 'lucide-react'
+import { PanelLeft, History, Clock3, Search, ChevronDown, Pin, PinOff } from 'lucide-react'
 export const tone = (c) =>
   c.state === 'done' || c.state === 'cancelled'
     ? 'muted'
@@ -12,8 +13,113 @@ export const tone = (c) =>
           : c.type === 'suggestion'
             ? 'rec'
             : 'read'
+function extTarget(ext) {
+  const custom = typeof ext.route === 'string' ? ext.route.replace(/^\/+/, '') : ''
+  return custom || 'ext/' + ext.id
+}
+function isExtActive(ext, path) {
+  const target = extTarget(ext)
+  return path === target || path === 'ext/' + ext.id
+}
+function ExtMoreMenu({ overflowExts, pinnedVisible, path, go, act }) {
+  const ref = useRef()
+  const [open, setOpen] = useState(false)
+  const hasSelected = overflowExts.some((e) => isExtActive(e, path))
+  useEffect(() => {
+    if (!open) return
+    function closeOnOutside(e) {
+      if (e.type === 'keydown') {
+        if (e.key === 'Escape') setOpen(false)
+      } else if (!ref.current?.contains(e.target)) {
+        setOpen(false)
+      }
+    }
+    window.addEventListener('pointerdown', closeOnOutside)
+    window.addEventListener('keydown', closeOnOutside)
+    return () => {
+      window.removeEventListener('pointerdown', closeOnOutside)
+      window.removeEventListener('keydown', closeOnOutside)
+    }
+  }, [open])
+  async function togglePin(e, ext) {
+    e.stopPropagation()
+    await act('extPin', { id: ext.id, pin: !ext.pin })
+  }
+  return (
+    <div className="extMoreWrap" ref={ref}>
+      <button
+        type="button"
+        className={'extMoreBtn' + (hasSelected ? ' selected' : '') + (open ? ' open' : '')}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => setOpen((v) => !v)}
+      >
+        更多
+        <ChevronDown size={14} />
+      </button>
+      {open && (
+        <div className="dropdown extMoreDropdown" role="menu">
+          {overflowExts.map((ext) => {
+            const active = isExtActive(ext, path)
+            return (
+              <div key={ext.id} className={'extMoreItem' + (active ? ' active' : '')}>
+                <button
+                  type="button"
+                  className="extMoreLink"
+                  onClick={() => {
+                    go(extTarget(ext))
+                    setOpen(false)
+                  }}
+                >
+                  <span>{ext.title || ext.id}</span>
+                </button>
+                <button
+                  type="button"
+                  className={'extPinBtn' + (ext.pin ? ' pinned' : '')}
+                  title={ext.pin ? '取消固定在顶栏' : '固定到顶栏'}
+                  aria-label={(ext.pin ? '取消固定 ' : '固定 ') + (ext.title || ext.id)}
+                  onClick={(e) => togglePin(e, ext)}
+                >
+                  {ext.pin ? <PinOff size={13} /> : <Pin size={13} />}
+                </button>
+              </div>
+            )
+          })}
+          {pinnedVisible.length > 0 && (
+            <>
+              <div className="extMoreSep">已固定在顶栏</div>
+              {pinnedVisible.map((ext) => (
+                <div key={ext.id} className={'extMoreItem' + (isExtActive(ext, path) ? ' active' : '')}>
+                  <button
+                    type="button"
+                    className="extMoreLink"
+                    onClick={() => {
+                      go(extTarget(ext))
+                      setOpen(false)
+                    }}
+                  >
+                    <span>{ext.title || ext.id}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="extPinBtn pinned"
+                    title="取消固定在顶栏"
+                    aria-label={'取消固定 ' + (ext.title || ext.id)}
+                    onClick={(e) => togglePin(e, ext)}
+                  >
+                    <PinOff size={13} />
+                  </button>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
 export function Topbar({ session, toggle }) {
-  const { state, path, defaultBot, show, go, online } = useApp()
+  const { state, path, defaultBot, show, go, act, online } = useApp()
   const route = path.split('/')[0]
   const cards = state.cards.filter((c) => !state.bots.find((b) => b.id === c.bot)?.paused)
   const count = cards.filter(isOpen).length
@@ -25,6 +131,13 @@ export function Topbar({ session, toggle }) {
     ['calendar', '日历'],
     ['settings', '配置'],
   ]
+  const extPages = (state.extensions || []).filter((e) => e.hasPage)
+  const sortedExts =
+    extPages.length >= 3
+      ? [...extPages].sort((a, b) => Number(!!b.pin) - Number(!!a.pin))
+      : extPages
+  const visibleExts = extPages.length >= 3 ? sortedExts.slice(0, 2) : sortedExts
+  const overflowExts = extPages.length >= 3 ? sortedExts.slice(2) : []
   const selected =
     session || ['later', 'history'].includes(route) ? 'sessions' : route === 'goals' ? 'settings' : route
   const current = tabs.some(([id]) => id === path) ? path : selected
@@ -46,7 +159,30 @@ export function Topbar({ session, toggle }) {
             {!!n && <span>{n}</span>}
           </button>
         ))}
+        {visibleExts.map((ext) => {
+          const target = extTarget(ext)
+          const active = isExtActive(ext, path)
+          return (
+            <button
+              key={'ext:' + ext.id}
+              className={active ? 'selected' : ''}
+              aria-current={active ? 'page' : undefined}
+              onClick={() => go(target)}
+            >
+              {ext.title || ext.id}
+            </button>
+          )
+        })}
       </div>
+      {overflowExts.length > 0 && (
+        <ExtMoreMenu
+          overflowExts={overflowExts}
+          pinnedVisible={visibleExts.filter((e) => e.pin)}
+          path={path}
+          go={go}
+          act={act}
+        />
+      )}
       <div className="end row topTools">
         {session && (
           <IconButton className="rail-toggle" label="切换侧栏" onClick={toggle}>
