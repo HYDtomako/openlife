@@ -1308,6 +1308,42 @@ test('16. refreshEngines mutates installed live, preferredEngine follows priorit
   }
 })
 
+test('17. Bot avatars support 15 gradient icons and auto-inference without colliding on star', async () => {
+  const { BOT_ICONS, inferBotIcon, normalizeBotIcon, saveBot, propose } = await import('../lib/domain.mjs')
+  assert.equal(BOT_ICONS.length, 15)
+
+  assert.equal(inferBotIcon('Coding', '负责代码审查与PR'), 'code')
+  assert.equal(inferBotIcon('Health', '负责记录饮食与睡眠'), 'health')
+  assert.equal(inferBotIcon('study', '负责期末复习规划'), 'book')
+  assert.equal(inferBotIcon('mail', '负责整理重要邮件'), 'mail')
+  assert.equal(inferBotIcon('news', '负责每日推送AI前沿资讯'), 'news')
+
+  // Unknown role rotates away from used icons instead of collapsing to 'star'
+  const rotated1 = inferBotIcon('Alpha', '神秘助手', [{ icon: 'sparkles', paused: false }])
+  assert.notEqual(rotated1, 'star')
+  assert.notEqual(rotated1, 'sparkles')
+
+  // Explicit built-in icons are preserved; unsupported values (including emoji/HTML) fall back to inferred icon
+  assert.equal(normalizeBotIcon('star', 'Coding', '代码开发'), 'star')
+  assert.equal(normalizeBotIcon('🦊', 'news', '简报'), 'news')
+  assert.equal(normalizeBotIcon('<script>', 'news', '简报'), 'news')
+
+  const walletBot = saveBot({
+    name: '订阅管家测试',
+    role: '负责追踪订阅与开销',
+    engine: 'codex',
+  })
+  assert.equal(walletBot.icon, 'wallet')
+
+  const proposed = propose('bot_create', {
+    name: '账单小管家',
+    role: '负责追踪订阅与开销预算',
+    engine: 'codex',
+  })
+  assert.equal(proposed.icon, 'wallet')
+  drop('bots', walletBot.id)
+})
+
 test.after(() => {
   try {
     db.close()

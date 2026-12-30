@@ -3,11 +3,19 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import {
   Sprout,
   CodeXml,
-  Apple,
+  HeartPulse,
   BookOpen,
-  Star,
+  Mail,
+  Newspaper,
+  Wallet,
+  Calendar,
+  Sparkles,
+  Compass,
+  Coffee,
+  Apple,
   Cloud,
   Music2,
+  Star,
   Check,
   X,
   ChevronDown,
@@ -39,11 +47,36 @@ export async function request(type, data) {
 export const icons = {
   leaf: Sprout,
   code: CodeXml,
-  apple: Apple,
+  health: HeartPulse,
   book: BookOpen,
-  star: Star,
+  mail: Mail,
+  news: Newspaper,
+  wallet: Wallet,
+  calendar: Calendar,
+  sparkles: Sparkles,
+  compass: Compass,
+  coffee: Coffee,
+  apple: Apple,
   cloud: Cloud,
   music: Music2,
+  star: Star,
+}
+export const iconLabels = {
+  leaf: '统筹 / 生活',
+  code: '代码 / 开发',
+  health: '健康 / 运动',
+  book: '学习 / 阅读',
+  mail: '邮件 / 收件',
+  news: '新闻 / 简报',
+  wallet: '订阅 / 财务',
+  calendar: '日程 / 计划',
+  sparkles: '灵感 / 综合',
+  compass: '探索 / 调研',
+  coffee: '轻松 / 陪伴',
+  apple: '饮食 / 营养',
+  cloud: '云端 / 运维',
+  music: '音乐 / 播客',
+  star: '星标',
 }
 export const isActive = (c) => ['queued', 'running', 'sending'].includes(c.state)
 export const isBackgroundReview = (c) =>
@@ -83,10 +116,18 @@ export const relative = (stamp) => {
   return minutes < 1 ? '刚刚' : minutes < 60 ? minutes + ' 分钟前' : clock(stamp)
 }
 export function Avatar({ bot, size = 30 }) {
-  const Icon = icons[bot?.icon] || Star
+  const key = typeof bot?.icon === 'string' ? bot.icon.trim() : ''
+  const Icon = icons[key]
+  if (Icon) {
+    return (
+      <span className={'avatar ' + key} style={{ width: size, height: size }}>
+        <Icon size={Math.round(size * 0.54)} strokeWidth={2} />
+      </span>
+    )
+  }
   return (
-    <span className={'avatar ' + bot?.icon} style={{ width: size, height: size }}>
-      <Icon size={Math.round(size * 0.57)} strokeWidth={1.85} />
+    <span className="avatar sparkles" style={{ width: size, height: size }}>
+      <Sparkles size={Math.round(size * 0.54)} strokeWidth={2} />
     </span>
   )
 }

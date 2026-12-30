@@ -659,7 +659,13 @@ button.sRow:hover:not(:disabled) {
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
 }
 
-/* Icon Picker Strip */
+/* Icon Picker */
+.sAvatarPicker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .sAvatarStrip {
   display: flex;
   align-items: center;
@@ -669,14 +675,15 @@ button.sRow:hover:not(:disabled) {
 
 .sAvatarChoice {
   padding: 3px;
-  border-radius: 11px;
+  border-radius: 12px;
   border: 2px solid transparent;
   background: transparent;
-  transition: border-color 0.14s ease, transform 0.12s ease;
+  transition: border-color 0.14s ease, transform 0.12s ease, background 0.14s ease;
 }
 
 .sAvatarChoice:hover {
   transform: translateY(-1px);
+  background: rgba(15, 23, 42, 0.03);
 }
 
 .sAvatarChoice.on {
@@ -1314,4 +1321,60 @@ button.sRow:hover:not(:disabled) {
   .sHelperGrid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Dev Workspace Reset & Collapsible Advanced Options */
+.sBtn.sDevResetBtn {
+  height: 28px;
+  padding: 0 11px;
+  font-size: 12.5px;
+  color: #5b6474;
+}
+
+.sAdvanced > .sAdvancedSummary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid #e6eaf2;
+  background: #fafbfd;
+  color: #4f5868;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.sAdvanced > .sAdvancedSummary::-webkit-details-marker {
+  display: none;
+}
+
+.sAdvanced > .sAdvancedSummary::before {
+  content: '▸';
+  font-size: 11px;
+  color: #7d8696;
+  margin-right: 6px;
+  transition: transform 0.14s ease;
+}
+
+.sAdvanced[open] > .sAdvancedSummary::before {
+  transform: rotate(90deg);
+}
+
+.sAdvanced > .sAdvancedSummary > span:first-child {
+  margin-right: auto;
+}
+
+.sAdvanced > .sAdvancedSummary:hover {
+  background: #f3f6fb;
+  border-color: #d6deeb;
+}
+
+.sAdvanced[open] > .sAdvancedSummary {
+  margin-bottom: 8px;
+  background: #f6f8fc;
 }

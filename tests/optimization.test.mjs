@@ -205,7 +205,7 @@ after(() => {
 test('1. inheritEngineTools defaults to false, supports per-bot opt-in, and never disables openlife MCP bridge', async () => {
   seed('codex')
   assert.equal(settings().inheritEngineTools, false)
-  assert.equal(settings().coderEffort, 'high')
+  assert.equal(settings().coderEffort, 'medium')
 
   const defaultBot = saveBot({
     name: 'Default Bot',
@@ -593,7 +593,7 @@ test('6. server.mjs exposes GET /api/state, SSE GET /api/events with ready/state
     assert.ok(etag)
     const stateJson = await stateRes.json()
     assert.equal(stateJson.settings.inheritEngineTools, false)
-    assert.equal(stateJson.settings.coderEffort, 'high')
+    assert.equal(stateJson.settings.coderEffort, 'medium')
 
     const notMod = await fetch(baseUrl + '/api/state', {
       headers: { 'x-openlife': csrf, 'if-none-match': etag },

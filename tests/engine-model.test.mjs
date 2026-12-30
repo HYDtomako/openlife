@@ -258,9 +258,9 @@ test('codex sets MCP tool_timeout_sec=540 and honors per-bot reasoning effort in
     assert.ok(args.some((a) => a.includes('tool_timeout_sec=540')))
     assert.ok(args.includes('--disable') && args.includes('apps') && args.includes('plugins'))
   }
-  assert.ok(mcpAppServers[0].includes('model_reasoning_effort="high"'))
+  assert.ok(mcpAppServers[0].includes('model_reasoning_effort="medium"'))
   assert.ok(mcpAppServers[1].includes('model_reasoning_effort="medium"'))
-  assert.ok(mcpAppServers[2].includes('model_reasoning_effort="high"'))
+  assert.ok(mcpAppServers[2].includes('model_reasoning_effort="medium"'))
   assert.ok(mcpAppServers[3].includes('model_reasoning_effort="low"'))
 })
 

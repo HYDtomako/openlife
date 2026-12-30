@@ -468,7 +468,10 @@ test('6. multi-agent delegation: reportBack without readOnly grants full domain 
 
   const defNames = tools.definitions.map((d) => d.name)
   assert.ok(defNames.includes('openlife_watch'), 'delegated turn must expose openlife_watch')
-  assert.ok(defNames.includes('openlife_self'), 'delegated turn must expose openlife_self')
+  assert.ok(
+    !defNames.includes('openlife_self'),
+    'non-developer delegated turn must NOT expose openlife_self',
+  )
   assert.ok(
     tools.definitions.find((d) => d.name === 'openlife_team').inputSchema.properties.op.enum.includes('continue_task'),
     'delegated turn must expose openlife_team(continue_task)',
@@ -515,10 +518,34 @@ test('6. multi-agent delegation: reportBack without readOnly grants full domain 
   undoAction({ undo: deleteUndo })
   assert.equal(get('jobs', sched.job.id)?.id, sched.job.id, 'delegated schedule delete must be undoable')
 
-  // Delegated openlife_watch(list) and openlife_self(list_versions) are permitted
+  // Delegated openlife_watch(list) is permitted; non-developer bot cannot call openlife_self
   const watchList = await tools.call('openlife_watch', { op: 'list' })
   assert.equal(watchList.connected, false)
-  const versions = await tools.call('openlife_self', { op: 'list_versions' })
+  await assert.rejects(
+    () => tools.call('openlife_self', { op: 'list_versions' }),
+    /不支持的工具或参数|不是开发助手/,
+  )
+  // Fallback developer bot (assistant when no canDevelop bot exists) retains delegated openlife_self(list_versions)
+  const devDelegatedCard = put('cards', {
+    bot: 'assistant',
+    state: 'running',
+    trigger: 'handoff',
+    delegated: true,
+    reportTo: parentCard.id,
+    request: '查询版本列表',
+    route: ['assistant'],
+    files: [],
+    photo: '',
+    title: '版本查询',
+    type: 'result',
+    body: '',
+  })
+  const devTools = createTools(assistant, devDelegatedCard, ac.signal)
+  assert.ok(
+    devTools.definitions.map((d) => d.name).includes('openlife_self'),
+    'fallback developer delegated turn must expose openlife_self',
+  )
+  const versions = await devTools.call('openlife_self', { op: 'list_versions' })
   assert.ok(Array.isArray(versions))
 
   // Delegated openlife_team(continue_task) works (stages continue)

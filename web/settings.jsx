@@ -32,7 +32,7 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react'
-import { Avatar, icons, useApp, clock, dateText, relative, token } from './ui'
+import { Avatar, icons, iconLabels, useApp, clock, dateText, relative, token } from './ui'
 
 const ENGINE_LABELS = {
   codex: 'Codex',
@@ -279,6 +279,34 @@ function MemoryList({ scope, botId, items = [] }) {
   )
 }
 
+const BOT_ICON_PREVIEW_RULES = [
+  ['code', /coding|code|dev|program|git|pr|bug|代码|编程|开发|工程|仓库|技术|程序员|脚本|架构/i],
+  ['health', /health|sleep|diet|fitness|workout|sport|medical|健康|睡眠|饮食|健身|运动|体重|医疗|作息/i],
+  ['mail', /mail|email|gmail|inbox|outlook|letter|邮件|邮箱|收件|发信/i],
+  ['news', /news|brief|digest|rss|report|新闻|简报|早报|晚报|资讯|热点|日报|动态|推送/i],
+  ['wallet', /wallet|money|cost|finance|budget|pay|subscri|expense|订阅|开销|财务|预算|支出|记账|费用|消费|账本|账单|省钱/i],
+  ['book', /study|learn|read|book|exam|course|review|note|学习|复习|阅读|读书|考试|课程|笔记|知识|论文|备考|英语/i],
+  ['calendar', /calendar|schedule|plan|todo|remind|日程|日历|计划|安排|提醒|待办|行程|会议/i],
+  ['leaf', /chef|life|home|garden|plant|总助|管家|统筹|生活|日常|厨房|植/i],
+  ['music', /music|audio|song|podcast|音乐|音频|播客|歌单|声音/i],
+  ['cloud', /cloud|weather|sync|server|deploy|云|天气|同步|服务器|部署|运维/i],
+  ['compass', /travel|trip|guide|explore|research|search|旅行|出行|攻略|探索|调研|搜索|导航/i],
+  ['coffee', /coffee|chat|casual|relax|咖啡|闲聊|陪伴|随笔|摸鱼/i],
+]
+function normalizePluginList(list) {
+  return [...new Set((Array.isArray(list) ? list : []).map((x) => String(x || '').trim()).filter(Boolean))].sort()
+}
+
+function guessIcon(name = '', role = '') {
+  const hay = `${name || ''} ${role || ''}`.trim()
+  if (hay) {
+    for (const [key, re] of BOT_ICON_PREVIEW_RULES) {
+      if (re.test(hay)) return key
+    }
+  }
+  return 'sparkles'
+}
+
 function BotEditor({ bot, creating = false, onBack, embedded = true }) {
   const { act, state, toast } = useApp()
   const installed = getInstalled(state)
@@ -286,13 +314,17 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
     bot?.engine ||
     (installed.antigravity ? 'antigravity' : installed.codex ? 'codex' : installed.claude ? 'claude' : 'codex')
 
-  const [icon, setIcon] = useState(bot?.icon || 'star')
+  const [icon, setIcon] = useState(bot?.icon || 'sparkles')
+  const [iconTouched, setIconTouched] = useState(!creating)
   const [name, setName] = useState(bot?.name || '')
   const [role, setRole] = useState(bot?.role || '')
   const [engine, setEngine] = useState(defaultEngine)
   const [model, setModel] = useState(bot?.model || '')
   const [effort, setEffort] = useState(bot?.effort || '')
   const [coderEffort, setCoderEffort] = useState(bot?.coderEffort || '')
+  const [canDevelop, setCanDevelop] = useState(Boolean(bot?.canDevelop))
+  const [projectPath, setProjectPath] = useState(bot?.projectPath || '')
+  const [allowedPlugins] = useState(() => normalizePluginList(bot?.allowedPlugins))
   const [inheritEngineTools, setInheritEngineTools] = useState(!!bot?.inheritEngineTools)
   const [github, setGithub] = useState(!!bot?.github)
   const [gmail, setGmail] = useState(!!bot?.gmail)
@@ -300,6 +332,7 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
   const [proactive, setProactive] = useState(bot ? bot.proactive !== false : true)
   const [checkinCadence, setCheckinCadence] = useState(bot?.checkinCadence || '2d')
   const [saving, setSaving] = useState(false)
+  const [resettingDev, setResettingDev] = useState(false)
   const [modelCatalog, setModelCatalog] = useState({ engine: '', models: [], source: '', error: '' })
   const [modelsLoading, setModelsLoading] = useState(false)
   const [modelError, setModelError] = useState('')
@@ -309,7 +342,7 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
   const botMemories = bot?.id ? state.memory?.bots?.[bot.id] || [] : []
   const globalCoderEffort = ['low', 'medium', 'high'].includes(state.settings?.coderEffort)
     ? state.settings.coderEffort
-    : 'high'
+    : 'medium'
   const globalInheritEngineTools = state.settings?.inheritEngineTools === true
 
   async function fetchEngineModels(targetEngine, refresh = false) {
@@ -358,21 +391,38 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
     void fetchEngineModels(engine, false)
   }, [engine])
 
+  useEffect(() => {
+    if (creating && !iconTouched) {
+      setIcon(guessIcon(name, role))
+    }
+  }, [creating, iconTouched, name, role])
+
   const dirty = creating
     ? Boolean(name.trim() || role.trim())
-    : icon !== (bot.icon || 'leaf') ||
+    : icon !== (bot.icon || 'sparkles') ||
       name !== (bot.name || '') ||
       role !== (bot.role || '') ||
       engine !== (bot.engine || 'codex') ||
       model !== (bot.model || '') ||
       effort !== (bot.effort || '') ||
       coderEffort !== (bot.coderEffort || '') ||
+      canDevelop !== Boolean(bot.canDevelop) ||
+      projectPath.trim() !== String(bot.projectPath || '').trim() ||
       inheritEngineTools !== !!bot.inheritEngineTools ||
       github !== !!bot.github ||
       gmail !== !!bot.gmail ||
       notion !== !!bot.notion ||
       proactive !== (bot.proactive !== false) ||
       checkinCadence !== (bot.checkinCadence || '2d')
+
+  async function handleResetDevWorkspace() {
+    if (!bot?.id || resettingDev) return
+    if (!window.confirm('确认重置该助手的开发草稿区？草稿区内未提交的临时修改会被清空。')) return
+    setResettingDev(true)
+    const ok = await act('resetDevWorkspace', { botId: bot.id })
+    setResettingDev(false)
+    if (ok) toast('已重置开发草稿区')
+  }
 
   function switchEngine(nextEngine) {
     if (nextEngine === engine) return
@@ -399,6 +449,9 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
         model: model.trim(),
         effort,
         coderEffort,
+        canDevelop,
+        projectPath: projectPath.trim(),
+        allowedPlugins: normalizePluginList(allowedPlugins),
         inheritEngineTools,
         github,
         gmail,
@@ -499,18 +552,38 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
         <div className="sCard">
           <div className="sField">
             <span className="sFieldLabel">图标</span>
-            <div className="sAvatarStrip">
-              {Object.keys(icons).map((key) => (
-                <button
-                  type="button"
-                  key={key}
-                  className={'sAvatarChoice ' + (key === icon ? 'on' : '')}
-                  onClick={() => setIcon(key)}
-                  aria-label={'头像 ' + key}
-                >
-                  <Avatar bot={{ icon: key }} size={30} />
-                </button>
-              ))}
+            <div className="sAvatarPicker">
+              <div className="sAvatarStrip">
+                {Object.keys(icons).map((key) => (
+                  <button
+                    type="button"
+                    key={key}
+                    className={'sAvatarChoice ' + (key === icon ? 'on' : '')}
+                    onClick={() => {
+                      setIconTouched(true)
+                      setIcon(key)
+                    }}
+                    title={iconLabels[key] || key}
+                    aria-label={'头像 ' + (iconLabels[key] || key)}
+                  >
+                    <Avatar bot={{ icon: key }} size={34} />
+                  </button>
+                ))}
+              </div>
+              {creating && iconTouched && (
+                <div>
+                  <button
+                    type="button"
+                    className="sBtn subtle"
+                    onClick={() => {
+                      setIconTouched(false)
+                      setIcon(guessIcon(name, role))
+                    }}
+                  >
+                    恢复自动匹配
+                  </button>
+                </div>
+              )}
             </div>
           </div>
           <div className="sField">
@@ -547,13 +620,101 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
 
       <div className="sGroup">
         <div className="sGroupBar">
+          <span className="sGroupTitle">工作能力</span>
+        </div>
+        <div className="sCard">
+          <div className="sRow">
+            <div className="sRowMain">
+              <div className="sRowTitle">开发助手</div>
+              <div className="sRowDesc">负责建页面、改功能与项目开发，其他助手遇到开发需求会自动转交给它</div>
+            </div>
+            <Switch checked={canDevelop} onChange={setCanDevelop} label="开发助手" />
+          </div>
+          {canDevelop && (
+            <div className="sField">
+              <label className="sFieldLabel" htmlFor="bot-project-path">
+                绑定本地项目目录（可选）
+              </label>
+              <input
+                id="bot-project-path"
+                className="sInput"
+                value={projectPath}
+                maxLength={400}
+                placeholder="例如：D:\pi-agent（留空则用于维护 OpenLife 扩展与页面）"
+                onChange={(e) => setProjectPath(e.target.value)}
+              />
+            </div>
+          )}
+          <div className="sRow">
+            <div className="sRowMain">
+              <div className="sRowTitle">主动跟进</div>
+              <div className="sRowDesc">有新进展或到期约定时静默复查，有发现才出卡</div>
+            </div>
+            <div className="sRowEnd">
+              {proactive && (
+                <select
+                  id="bot-checkin-cadence"
+                  className="sSelect"
+                  style={{ width: 'auto', minWidth: 112, padding: '5px 8px', fontSize: 12.5, borderRadius: 8 }}
+                  aria-label="后台周期复盘"
+                  value={checkinCadence}
+                  onChange={(e) => setCheckinCadence(e.target.value)}
+                >
+                  {CHECKIN_CADENCES.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <Switch checked={proactive} onChange={setProactive} label="主动跟进" />
+            </div>
+          </div>
+          <div className="sRow">
+            <div className="sRowMain">
+              <div className="sRowTitle">GitHub</div>
+              <div className="sRowDesc">
+                {state.connectors?.github?.connected
+                  ? '查询已连仓库，并提交议题/评论/PR 审批提案'
+                  : '尚未在「数据连接」中连接 GitHub'}
+              </div>
+            </div>
+            <Switch checked={github} onChange={setGithub} label="GitHub 权限" />
+          </div>
+          <div className="sRow">
+            <div className="sRowMain">
+              <div className="sRowTitle">Gmail</div>
+              <div className="sRowDesc">
+                {state.connectors?.gmail?.connected
+                  ? '搜索与阅读邮件，并提交发送/回复审批提案'
+                  : '尚未在「数据连接」中连接 Gmail'}
+              </div>
+            </div>
+            <Switch checked={gmail} onChange={setGmail} label="Gmail 权限" />
+          </div>
+          <div className="sRow">
+            <div className="sRowMain">
+              <div className="sRowTitle">Notion</div>
+              <div className="sRowDesc">
+                {state.connectors?.notion?.connected
+                  ? '搜索与阅读页面/数据库，并提交写入审批提案'
+                  : '尚未在「数据连接」中连接 Notion'}
+              </div>
+            </div>
+            <Switch checked={notion} onChange={setNotion} label="Notion 权限" />
+          </div>
+        </div>
+      </div>
+
+      <div className="sGroup">
+        <div className="sGroupBar">
           <span className="sGroupTitle">推理引擎</span>
         </div>
         <div className="sCard">
           <div className="sRow">
             <div className="sRowMain">
               <div className="sRowTitle">底层引擎</div>
-              <div className="sRowDesc">默认使用该引擎推荐模型，切换后近期摘要自动接续</div>
+              <div className="sRowDesc">默认使用推荐模型，切换后近期摘要自动接续</div>
             </div>
             <div className="sSegment" role="radiogroup" aria-label="引擎">
               {['codex', 'claude', 'antigravity'].map((key) => (
@@ -660,12 +821,24 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
             )}
           </div>
 
+          {!installed[engine] && (
+            <div className="sWarnBanner">
+              本机尚未检测到 {ENGINE_LABELS[engine]} CLI，安装并登录后在「本机与恢复」点击重新检测引擎即可连通。
+            </div>
+          )}
+        </div>
+      </div>
+
+      <details className="sGroup sAdvanced">
+        <summary className="sAdvancedSummary">
+          <span>高级选项</span>
+          <span className="sGroupHint">思考强度、宿主连接复用{!creating && canDevelop && bot?.hasDevWorkspace ? '、草稿区' : ''}</span>
+        </summary>
+        <div className="sCard">
           <div className="sRow">
             <div className="sRowMain">
               <div className="sRowTitle">日常思考强度</div>
-              <div className="sRowDesc">
-                适用于 Codex、Claude Code 与 Antigravity；「自动」在日常对话采用均衡强度，后台定时任务自动切至低强度省配额
-              </div>
+              <div className="sRowDesc">自动模式下日常对话用均衡强度，后台复盘自动用低强度省配额</div>
             </div>
             <div className="sSegment" role="radiogroup" aria-label="日常思考强度">
               {[
@@ -688,133 +861,72 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
             </div>
           </div>
 
-          <div className="sRow">
-            <div className="sRowMain">
-              <div className="sRowTitle">源码开发思考强度</div>
-              <div className="sRowDesc">
-                修改工作台源码（自进化）时的思考强度；当前全局默认为「{EFFORT_LABELS[globalCoderEffort] || '高'}」
-              </div>
-            </div>
-            <div className="sSegment" role="radiogroup" aria-label="源码开发思考强度">
-              {[
-                { value: '', label: '跟随全局' },
-                { value: 'low', label: '低' },
-                { value: 'medium', label: '中' },
-                { value: 'high', label: '高' },
-              ].map((opt) => (
-                <button
-                  key={opt.value || 'global'}
-                  type="button"
-                  role="radio"
-                  aria-checked={coderEffort === opt.value}
-                  className={coderEffort === opt.value ? 'on' : ''}
-                  onClick={() => setCoderEffort(opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {!installed[engine] && (
-            <div className="sWarnBanner">
-              本机尚未检测到 {ENGINE_LABELS[engine]} CLI，安装并登录后在「本机与恢复」点击重新检测引擎即可连通。
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="sGroup">
-        <div className="sGroupBar">
-          <span className="sGroupTitle">能力与数据权限</span>
-        </div>
-        <div className="sCard">
-          <div className="sRow">
-            <div className="sRowMain">
-              <div className="sRowTitle">允许主动跟进</div>
-              <div className="sRowDesc">有新进展或到期约定时自动复查并发出建议</div>
-            </div>
-            <Switch checked={proactive} onChange={setProactive} label="允许主动跟进" />
-          </div>
-          {proactive && (
+          {(canDevelop || bot?.id === 'assistant') && (
             <div className="sRow">
               <div className="sRowMain">
-                <label className="sRowTitle" htmlFor="bot-checkin-cadence">
-                  后台周期复盘
-                </label>
-                <div className="sRowDesc">仅在有新记录或新动态时后台静默复盘，有发现才出卡，不占用日历。</div>
+                <div className="sRowTitle">开发思考强度</div>
+                <div className="sRowDesc">
+                  改代码或建页面时的思考深度（未指定时默认「{EFFORT_LABELS[globalCoderEffort] || '中'}」）
+                </div>
               </div>
-              <div className="sRowEnd">
-                <select
-                  id="bot-checkin-cadence"
-                  className="sSelect"
-                  style={{ width: 'auto', minWidth: 148, padding: '6px 10px', fontSize: 13, borderRadius: 8 }}
-                  aria-label="后台周期复盘"
-                  value={checkinCadence}
-                  onChange={(e) => setCheckinCadence(e.target.value)}
-                >
-                  {CHECKIN_CADENCES.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+              <div className="sSegment" role="radiogroup" aria-label="源码开发思考强度">
+                {[
+                  { value: '', label: '默认（均衡）' },
+                  { value: 'low', label: '低' },
+                  { value: 'medium', label: '中' },
+                  { value: 'high', label: '高' },
+                ].map((opt) => (
+                  <button
+                    key={opt.value || 'global'}
+                    type="button"
+                    role="radio"
+                    aria-checked={coderEffort === opt.value}
+                    className={coderEffort === opt.value ? 'on' : ''}
+                    onClick={() => setCoderEffort(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             </div>
           )}
-          <div className="sRow">
-            <div className="sRowMain">
-              <div className="sRowTitle">GitHub 权限</div>
-              <div className="sRowDesc">
-                {state.connectors?.github?.connected
-                  ? '查询已连仓库，并可提交议题/评论/PR 审批提案'
-                  : '尚未在「数据连接」中连接 GitHub 账号'}
-              </div>
-            </div>
-            <Switch checked={github} onChange={setGithub} label="GitHub 权限" />
-          </div>
-          <div className="sRow">
-            <div className="sRowMain">
-              <div className="sRowTitle">Gmail 权限</div>
-              <div className="sRowDesc">
-                {state.connectors?.gmail?.connected
-                  ? '搜索与阅读邮件，并可提交发送/回复/草稿审批提案'
-                  : '尚未在「数据连接」中连接 Gmail 账号'}
-              </div>
-            </div>
-            <Switch checked={gmail} onChange={setGmail} label="Gmail 权限" />
-          </div>
-          <div className="sRow">
-            <div className="sRowMain">
-              <div className="sRowTitle">Notion 权限</div>
-              <div className="sRowDesc">
-                {state.connectors?.notion?.connected
-                  ? '搜索与阅读页面/数据库，并可提交写入/新建/评论审批提案'
-                  : '尚未在「数据连接」中连接 Notion 工作区'}
-              </div>
-            </div>
-            <Switch checked={notion} onChange={setNotion} label="Notion 权限" />
-          </div>
+
           <div className="sRow">
             <div className="sRowMain">
               <div className="sRowTitle">
-                继承宿主 CLI 第三方 MCP / 插件
+                借用宿主已登录外部连接
                 {globalInheritEngineTools && <span className="sMetaTag">全局已开启</span>}
               </div>
               <div className="sRowDesc">
-                {globalInheritEngineTools
-                  ? '全局已开启继承，所有助手默认加载宿主 CLI 第三方 MCP；可在「数据连接」中全局关闭'
-                  : '仅为此助手单独开启；关闭不影响 OpenLife 内置的 GitHub、Gmail、Notion 与联网搜索连接'}
+                仅在需要复用 Codex / Claude 中已登录账号（如 Gmail）时开启，系统仍会自动屏蔽浏览器、桌面操控等重型插件
               </div>
             </div>
             <Switch
               checked={inheritEngineTools}
               onChange={setInheritEngineTools}
-              label="继承宿主 CLI 第三方 MCP / 插件"
+              label="借用宿主已登录外部连接"
             />
           </div>
+
+          {!creating && canDevelop && bot?.hasDevWorkspace && (
+            <div className="sRow">
+              <div className="sRowMain">
+                <div className="sRowTitle">开发草稿区</div>
+                <div className="sRowDesc">当前已保留一个独立草稿区；如不再需要未提交的临时修改可手动重置</div>
+              </div>
+              <button
+                type="button"
+                className="sBtn subtle sDevResetBtn"
+                disabled={resettingDev}
+                onClick={handleResetDevWorkspace}
+              >
+                {resettingDev ? <LoaderCircle size={12} className="spin" /> : <RotateCcw size={12} />}
+                重置草稿区
+              </button>
+            </div>
+          )}
         </div>
-      </div>
+      </details>
 
       {!creating && bot?.id && (
         <div className="sGroup">
@@ -1242,7 +1354,7 @@ function GeneralPane() {
   const inheritEngineTools = state.settings?.inheritEngineTools === true
   const coderEffort = ['low', 'medium', 'high'].includes(state.settings?.coderEffort)
     ? state.settings.coderEffort
-    : 'high'
+    : 'medium'
 
   async function saveSettings(key, patch, message) {
     setToggling(key)
@@ -1431,7 +1543,7 @@ function GeneralPane() {
               <div className="sRowMain">
                 <div className="sRowTitle">源码开发思考强度</div>
                 <div className="sRowDesc">
-                  工作台自进化（编写源码与沙箱验证）默认高强度思考以保证质量；日常对话与后台任务保持轻量快速
+                  工作台自进化（编写源码与沙箱验证）默认使用均衡思考强度；日常对话与后台任务保持轻量快速
                 </div>
               </div>
               <div className="sSegment" role="radiogroup" aria-label="源码开发思考强度">
@@ -1518,6 +1630,7 @@ function AssistantsPane({ selectedId, onSelect }) {
               <div className="sRowMain">
                 <div className="sRowTitle">
                   {b.name}
+                  {b.canDevelop && <span className="sMetaTag">开发</span>}
                   {b.proactive === false && <span className="sMetaTag">静默</span>}
                 </div>
                 <div className="sRowDesc single">{b.role}</div>
