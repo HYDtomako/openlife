@@ -4,7 +4,15 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cleanEngineError, parseAgyModels, resolveAgyModel, selectEngineModel } from '../lib/engine-model.mjs'
+import {
+  cleanEngineError,
+  clearAgyModelCache,
+  parseAgyModels,
+  resolveAgyModel,
+  selectEngineModel,
+  validateEngineModel,
+} from '../lib/engine-model.mjs'
+import { clearCodexModelCache } from '../lib/codex-model.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'openlife-model-test-'))
 process.env.OPENLIFE_DATA = dir
@@ -101,11 +109,13 @@ test('an unconfigured agy model uses the CLI default without starting a lookup',
 })
 
 for (const [bot, expected] of [
-  [agy, models[0].id],
+  [{ id: 'agy', engine: 'antigravity', model: models[0].id }, models[0].id],
   [claude, claude.model],
-  [{ id: 'codex', engine: 'codex', model: 'Demo Model' }, 'codex-id'],
+  [{ id: 'codex', engine: 'codex', model: 'codex-id' }, 'codex-id'],
 ]) {
-  test(bot.engine + ' passes the selected model to text, image, stateless, coder and resident turns', async () => {
+  test(bot.engine + ' passes the configured model directly with zero runtime probes across all turn paths', async () => {
+    clearAgyModelCache()
+    clearCodexModelCache()
     configure(bot.engine, 'paths')
     assert.equal(await runAgent(bot, 'text'), expected)
     assert.equal(await runAgent(bot, 'photo', null, 'data:image/jpeg;base64,AA=='), expected)
@@ -118,21 +128,33 @@ for (const [bot, expected] of [
     } finally {
       closeConversations()
     }
-    if (bot.engine === 'antigravity') assert.equal(lookups('paths'), 1)
+    // Zero runtime pre-flight `agy models` probes during chat/stateless/coder turns.
+    if (bot.engine === 'antigravity') assert.equal(existsSync(join(dir, 'paths.log')), false)
   })
 }
 
-test('agy reports unknown IDs before inference and suppresses stale selection diagnostics', async () => {
+test('agy rejects unknown IDs at save-time validation and suppresses stale runtime diagnostics with zero runtime probes', async () => {
+  clearAgyModelCache()
   configure(agy.engine, 'stale')
-  await assert.rejects(runAgent({ ...agy, model: 'typo' }, 'ask'), /typo.*可用.*gemini-4-neon-high/)
+  const invalid = await validateEngineModel('antigravity', 'typo', { binary: binary(agy.engine, 'stale'), cwd: dir })
+  assert.equal(invalid.ok, false)
+  assert.match(invalid.error, /typo.*可用.*gemini-4-neon-high/)
+  assert.equal(lookups('stale'), 1)
+
+  const normalized = await validateEngineModel('antigravity', agy.model, { binary: binary(agy.engine, 'stale'), cwd: dir })
+  assert.equal(normalized.ok, true)
+  assert.equal(normalized.model, models[0].id)
+  assert.equal(lookups('stale'), 1)
+
   for (const session of [null, {}]) {
-    await assert.rejects(runAgent(agy, 'ask', null, null, session), (error) => {
+    await assert.rejects(runAgent({ ...agy, model: models[0].id }, 'ask', null, null, session), (error) => {
       assert.match(error.message, /Antigravity 拒绝/)
       assert.doesNotMatch(error.message, /invalid model|raw list/)
       return true
     })
   }
-  assert.equal(lookups('stale'), 2)
+  // Runtime rejections must NOT trigger extra `agy models` lookups.
+  assert.equal(lookups('stale'), 1)
 })
 
 test('agy prefers final text and reports an empty SUCCESS without exposing tool output', async () => {
@@ -143,6 +165,103 @@ test('agy prefers final text and reports an empty SUCCESS without exposing tool 
   await assert.rejects(runAgent(agy, 'ask'), /Antigravity.*正文/)
   assert.equal(await runAgent(agy, 'ask', null, null, {}, { cards: [{}] }), '')
   closeConversations()
+})
+
+test('agy passes --dangerously-skip-permissions for interactive and coder turns, keeps --sandbox for stateless', async () => {
+  configure(agy.engine, 'flags')
+  await runAgent(agy, 'text')
+  await runAgent(agy, 'photo', null, 'data:image/jpeg;base64,AA==')
+  await runAgent(agy, 'review', null, null, null, null, { stateless: true })
+  await runCoder(agy, 'code', { cwd: dir })
+  const session = {}
+  try {
+    await runAgent(agy, 'first', null, null, session)
+  } finally {
+    closeConversations()
+  }
+  const calls = readFileSync(join(dir, 'flags.log'), 'utf8')
+    .trim()
+    .split('\n')
+    .filter((line) => line.startsWith('['))
+    .map((line) => JSON.parse(line))
+  assert.equal(calls.length, 5)
+  const [textArgs, photoArgs, statelessArgs, coderArgs, residentArgs] = calls
+  for (const args of [textArgs, photoArgs, coderArgs, residentArgs]) {
+    assert.ok(args.includes('--dangerously-skip-permissions'))
+    assert.ok(!args.includes('--sandbox'))
+  }
+  assert.ok(statelessArgs.includes('--sandbox'))
+  assert.ok(!statelessArgs.includes('--dangerously-skip-permissions'))
+})
+
+test('agy surfaces denied_actions permission error instead of empty reply message', async () => {
+  configure(agy.engine, 'denied')
+  const checkDenied = (error) => {
+    assert.match(error.message, /权限被拦截.*McpTool/)
+    assert.doesNotMatch(error.message, /未返回可用的回复正文/)
+    return true
+  }
+  await assert.rejects(runAgent(agy, 'ask'), checkDenied)
+  await assert.rejects(runAgent(agy, 'ask', null, null, {}), checkDenied)
+  await assert.rejects(runAgent(agy, 'ask', null, null, null, null, { stateless: true }), checkDenied)
+  await assert.rejects(runCoder(agy, 'ask', { cwd: dir }), checkDenied)
+  closeConversations()
+})
+
+test('codex sets MCP tool_timeout_sec=540 and honors per-bot reasoning effort inside OpenLife', async () => {
+  const { saveBot } = await import('../lib/domain.mjs')
+  const saved = saveBot({
+    name: 'Codex Low Effort',
+    role: '测试轻量思考强度',
+    engine: 'codex',
+    model: 'Demo Model',
+    effort: 'low',
+  })
+  assert.equal(saved.effort, 'low')
+
+  const codex = { id: 'codex-flags', engine: 'codex', model: 'Demo Model' }
+  configure(codex.engine, 'flags')
+  await runAgent(codex, 'text')
+  await runAgent(codex, 'review', null, null, null, null, { stateless: true })
+  await runCoder(codex, 'code', { cwd: dir, tools: { definitions: [] } })
+  const session = {}
+  try {
+    await runAgent(codex, 'first', null, null, session)
+  } finally {
+    closeConversations()
+  }
+
+  const lowBot = { id: 'codex-low', engine: 'codex', model: 'Demo Model', effort: 'low' }
+  await runAgent(lowBot, 'text')
+  await runCoder(lowBot, 'code', { cwd: dir, tools: { definitions: [] } })
+  try {
+    await runAgent(lowBot, 'first', null, null, {})
+  } finally {
+    closeConversations()
+  }
+
+  const calls = readFileSync(join(dir, 'flags.log'), 'utf8')
+    .trim()
+    .split('\n')
+    .filter((line) => line.startsWith('['))
+    .map((line) => JSON.parse(line))
+  const execCalls = calls.filter((args) => args[0] === 'exec')
+  assert.equal(execCalls.length, 3)
+  assert.ok(execCalls[0].includes('model_reasoning_effort="medium"'))
+  assert.ok(execCalls[1].includes('model_reasoning_effort="low"'))
+  assert.ok(execCalls[2].includes('model_reasoning_effort="low"'))
+  const mcpAppServers = calls.filter(
+    (args) => args[0] === 'app-server' && args.some((a) => a.includes('mcp_servers.openlife=')),
+  )
+  assert.equal(mcpAppServers.length, 4)
+  for (const args of mcpAppServers) {
+    assert.ok(args.some((a) => a.includes('tool_timeout_sec=540')))
+    assert.ok(args.includes('--disable') && args.includes('apps') && args.includes('plugins'))
+  }
+  assert.ok(mcpAppServers[0].includes('model_reasoning_effort="high"'))
+  assert.ok(mcpAppServers[1].includes('model_reasoning_effort="medium"'))
+  assert.ok(mcpAppServers[2].includes('model_reasoning_effort="high"'))
+  assert.ok(mcpAppServers[3].includes('model_reasoning_effort="low"'))
 })
 
 test('Claude warnings never replace stderr or structured errors', async () => {

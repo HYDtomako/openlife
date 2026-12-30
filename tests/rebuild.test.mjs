@@ -262,8 +262,12 @@ test('2. Full domain CRUD tools via createTools (schedule, goal, memory, feature
       'openlife_team',
       'openlife_self',
       'openlife_watch',
+      'openlife_github',
+      'openlife_gmail',
+      'openlife_notion',
       'openlife_web_fetch',
       'openlife_web_search',
+      'openlife_access',
     ],
   )
 
@@ -504,8 +508,8 @@ test('2. Full domain CRUD tools via createTools (schedule, goal, memory, feature
   const savedNewBot = get('bots', newBotId)
   assert.equal(savedNewBot.engine, 'claude')
   assert.equal(savedNewBot.model, 'opus')
-  assert.equal(savedNewBot.gmail, undefined)
-  assert.equal(savedNewBot.notion, undefined)
+  assert.equal(savedNewBot.gmail, false)
+  assert.equal(savedNewBot.notion, false)
 
   // reportTo investigation turn gets read-only subset and blocks writes
   const reportCard = makeRunningCard(HEALTH_BOT_ID, {
@@ -683,7 +687,7 @@ test('7. Isolated CODEX_HOME syncs auth/config without Desktop locks or notify h
   writeFileSync(join(src, 'auth.json'), '{"access_token":"demo"}', 'utf8')
   writeFileSync(
     join(src, 'config.toml'),
-    'notify = ["C:\\\\Program Files\\\\WindowsApps\\\\OpenAI.Codex\\\\codex-computer-use.exe", "turn-ended"]\nmodel = "gpt-6.3-astra"\nmodel_reasoning_effort = "high"\n',
+    'notify = ["C:\\\\Program Files\\\\WindowsApps\\\\OpenAI.Codex\\\\codex-computer-use.exe", "turn-ended"]\nmodel = "gpt-6.3-astra"\nmodel_reasoning_effort = "high"\nmodel_provider = "custom"\n\n[model_providers.custom]\nbase_url = "https://example.invalid"\n\n[mcp_servers.noisy]\nurl = "http://127.0.0.1:9999"\n\n[features]\napps = true\n',
     'utf8',
   )
   writeFileSync(join(src, 'sessions', 'desktop-only.jsonl'), '{}', 'utf8')
@@ -694,7 +698,10 @@ test('7. Isolated CODEX_HOME syncs auth/config without Desktop locks or notify h
   assert.equal(readFileSync(join(dst, 'auth.json'), 'utf8'), '{"access_token":"demo"}')
   const cfg = readFileSync(join(dst, 'config.toml'), 'utf8')
   assert.ok(!cfg.includes('notify ='), 'Desktop notify hook must be stripped from isolated config.toml')
+  assert.ok(!cfg.includes('mcp_servers'), 'External mcp_servers must be stripped from isolated config.toml')
+  assert.ok(cfg.includes('apps = false'), 'Codex apps must be forced off in isolated config.toml')
   assert.ok(cfg.includes('model_reasoning_effort = "high"'), 'Other config.toml settings must be preserved')
+  assert.ok(cfg.includes('[model_providers.custom]'), 'Custom model_providers must be preserved')
   assert.equal(existsSync(join(dst, 'sessions', 'desktop-only.jsonl')), false, 'Desktop sessions must not be copied')
   assert.equal(existsSync(join(dst, 'thread-writer-locks', 'lock-1')), false, 'Desktop writer locks must not be copied')
 

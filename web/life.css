@@ -1282,3 +1282,637 @@
     display: inline-flex;
   }
 }
+
+/* Adaptive Extension Topbar Dropdown */
+.extMoreWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.extMoreBtn {
+  border: 0;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-weight: 550;
+  color: #45516a;
+  gap: 4px;
+}
+.extMoreBtn.selected {
+  background: var(--brand);
+  color: #fff;
+}
+.extMoreBtn.open:not(.selected) {
+  background: #202e2410;
+}
+.extMoreDropdown {
+  left: 0;
+  right: auto;
+  min-width: 210px;
+  padding: 6px;
+  overflow-x: hidden;
+}
+.extMoreItem {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 7px;
+}
+.extMoreItem:hover {
+  background: #f3f5f8;
+}
+.extMoreItem.active {
+  background: color-mix(in srgb, var(--brand) 10%, white);
+}
+.extMoreDropdown .extMoreLink {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  justify-content: flex-start;
+  padding: 7px 9px;
+  border: 0;
+  background: transparent;
+  color: #232731;
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+}
+.extMoreDropdown .extMoreItem.active .extMoreLink {
+  color: var(--brand);
+  font-weight: 600;
+}
+.extMoreDropdown .extMoreLink span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.extMoreDropdown .extMoreLink:hover:not(:disabled) {
+  background: transparent;
+}
+.extMoreDropdown .extPinBtn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  gap: 0;
+  border: 0;
+  border-radius: 6px;
+  color: #7c8598;
+  flex-shrink: 0;
+}
+.extMoreDropdown .extPinBtn:hover:not(:disabled) {
+  background: rgba(24, 30, 42, 0.08);
+  color: #171b22;
+}
+.extMoreDropdown .extPinBtn.pinned {
+  color: var(--brand);
+}
+.extMoreSep {
+  margin: 6px 6px 4px;
+  padding-top: 6px;
+  border-top: 1px solid #ebeff5;
+  font-size: 11px;
+  font-weight: 600;
+  color: #828b9c;
+}
+
+/* Extension Host & Error Recovery */
+.extPageHost {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.extRecovery {
+  width: min(100%, 620px);
+  margin: clamp(24px, 8vh, 84px) auto 32px;
+  padding: 22px 24px;
+  border-radius: 14px;
+  border: 1px solid #f0cfd4;
+  background: #ffffff;
+  box-shadow: 0 2px 12px rgba(20, 34, 66, 0.05);
+}
+.extRecoveryHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.extRecoveryIcon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #c82834;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.extRecoveryHead h2 {
+  font-size: 17px;
+  font-weight: 650;
+  color: #171b22;
+  margin: 0 0 4px;
+}
+.extRecoveryHead p {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--sub);
+}
+.extRecoveryError {
+  margin: 14px 0 18px;
+  padding: 11px 13px;
+  border-radius: 9px;
+  background: #fdf6f6;
+  border: 1px solid #f5d8dc;
+  color: #9b1c24;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.extRecoveryActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+/* Access Credential / Authorization Card */
+.life .taskCard .proposal.accessBox {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 14px 16px;
+  background: #f9fafd;
+  border-color: #e3e7f0;
+}
+.accessHead {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #1c2432;
+}
+.accessHead svg {
+  color: var(--tone);
+  flex-shrink: 0;
+}
+.accessSteps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: #3e4756;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.accessSteps a {
+  color: var(--brand);
+  text-decoration: underline;
+  word-break: break-all;
+}
+.accessFields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.accessField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.accessField label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #252c38;
+}
+.accessField label small {
+  font-weight: 400;
+  font-size: 12px;
+  color: #6b7485;
+}
+.accessField input,
+.accessField textarea {
+  width: 100%;
+  border: 1px solid #d7dce8;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 8px 11px;
+  font-size: 13.5px;
+  color: #171b22;
+  line-height: 1.5;
+}
+.accessField textarea {
+  resize: vertical;
+  min-height: 68px;
+}
+.accessField input:focus,
+.accessField textarea:focus {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 14%, transparent);
+}
+.accessInputWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.accessInputWrap input {
+  padding-right: 36px;
+}
+.accessToggleEye {
+  position: absolute;
+  right: 4px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: #6b7485;
+  background: transparent;
+}
+.accessToggleEye:hover:not(:disabled) {
+  background: #eef1f7;
+  color: #171b22;
+}
+.accessShortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.accessDeviceCode {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: #eff6ff;
+  border: 1px solid rgba(11, 110, 243, 0.2);
+  font-size: 12.5px;
+  color: #1d4ed8;
+}
+.accessDeviceCode code {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.accessDeviceCode a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-weight: 550;
+}
+.accessNote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #657084;
+}
+.accessNote svg {
+  color: #059669;
+  flex-shrink: 0;
+}
+
+/* Life-Inspired Live Card Progress */
+.liveProgress {
+  margin: 12px 0 4px;
+  padding: 11px 14px 10px;
+  border-radius: 10px;
+  border: 1px solid #dbe6fb;
+  background: #f6f9ff;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.liveProgress.queued {
+  border-color: #e3e7ef;
+  background: #f8f9fc;
+}
+.liveProgress.coding,
+.liveProgress.checking {
+  border-color: #d6e2fc;
+  background: #f4f7ff;
+}
+.liveProgressHead {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.liveDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--tone, #295ede);
+  position: relative;
+}
+.liveDot.active {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone, #295ede) 20%, transparent);
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+.liveDot.queued {
+  background: #8a95a8;
+  box-shadow: 0 0 0 3px rgba(138, 149, 168, 0.16);
+}
+@keyframes livePulse {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--tone, #295ede) 24%, transparent);
+  }
+  50% {
+    opacity: 0.72;
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--tone, #295ede) 10%, transparent);
+  }
+}
+.liveStageText {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow: hidden;
+}
+.liveLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1c2f58;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.liveProgress.queued .liveLabel {
+  color: #4b5568;
+}
+.liveDetail {
+  font-size: 12px;
+  color: #61718f;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.liveHeadEnd {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.liveElapsed {
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  color: #4d628c;
+  background: rgba(41, 94, 222, 0.08);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.liveProgress.queued .liveElapsed {
+  color: #636d7f;
+  background: rgba(99, 109, 127, 0.09);
+}
+.liveTrailToggle {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #5b6d8f;
+  background: transparent;
+  gap: 3px;
+}
+.liveTrailToggle:hover:not(:disabled) {
+  background: rgba(41, 94, 222, 0.08);
+  color: #1f3c7a;
+}
+.liveTrailToggle svg {
+  width: 13px;
+  height: 13px;
+}
+.waitingBar.liveBar {
+  height: 2px;
+  margin: 0;
+  background: rgba(41, 94, 222, 0.12);
+}
+.liveProgress.queued .waitingBar.liveBar {
+  background: rgba(114, 126, 148, 0.16);
+}
+.liveProgress.queued .waitingBar.liveBar span {
+  background: #8a95a8;
+  width: 18%;
+}
+.liveTrail {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 2px;
+}
+.liveSteps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.liveStep {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #647189;
+  min-width: 0;
+}
+.liveStep.current {
+  color: #213763;
+  font-weight: 550;
+}
+.liveStepMark {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #5b87d6;
+  transform: translateY(1px);
+}
+.liveStepMark i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--tone, #295ede);
+  display: block;
+}
+.liveStepText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  overflow: hidden;
+}
+.liveStepText > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.liveStepDetail {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: #7c889e;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.liveStepTime {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #8894aa;
+}
+.liveMoreBtn {
+  align-self: flex-start;
+  padding: 1px 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #4668ab;
+  border-radius: 5px;
+}
+.liveMoreBtn:hover:not(:disabled) {
+  background: rgba(41, 94, 222, 0.08);
+  color: #1f4496;
+}
+.sessionLive {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 2px 0;
+  font-size: 12px;
+  color: #36579d;
+  min-width: 0;
+}
+.sessionLive i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #295ede;
+  flex-shrink: 0;
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+.sessionLive span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 3-State Life Sidebar Polish */
+.sidebarSection + .sidebarSection {
+  margin-top: 2px;
+}
+.sectionTitle.your-turn {
+  color: #364152;
+}
+.sectionTitle.working {
+  color: #295ede;
+}
+.sectionTitle.idle {
+  color: #7c8698;
+}
+.sectionPulseDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #295ede;
+  flex-shrink: 0;
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+.sessionFlagWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.sessionWorkingDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #295ede;
+  flex-shrink: 0;
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+.flagPulseDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+  margin-right: 5px;
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+.sessionTitle .flag {
+  align-items: center;
+  gap: 5px;
+  min-width: 64px;
+  padding: 2px 10px;
+}
+.flagCount {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tone) 15%, transparent);
+  text-align: center;
+}
+.sessionRow .subject.compact span {
+  -webkit-line-clamp: 1;
+}
+.sidebarSection.idle .sessionRow.idle:not(.chosen) {
+  background: #fcfdfe;
+}
+.sidebarSection.idle .sessionRow.idle:not(.chosen):hover {
+  background: #f1f5fa;
+}
+.sidebarSection.idle .sessionRow.idle .sessionTitle strong {
+  color: #2d3440;
+}
+
+/* Async Background Coding Card Badge */
+.asyncCodingBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #1d4ed8;
+  background: #e8f0ff;
+  border: 1px solid #cddffd;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .liveDetail,
+  .liveStepDetail {
+    display: none;
+  }
+}

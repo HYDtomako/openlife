@@ -1,4 +1,4 @@
-import { closeConversations } from './lib/conversation.mjs'
+import { closeConversation, closeConversations } from './lib/conversation.mjs'
 import { sessionView, resetSession } from './lib/continuity.mjs'
 import { migrateLegacyMemory, memorySnapshot } from './lib/memory.mjs'
 import {
@@ -15,12 +15,22 @@ import {
 } from './lib/checkins.mjs'
 import {
   applyExtension,
+  applyExtensionAsync,
   loadFeatures,
   featureAction,
   featureState,
   featureCatalog,
   verifyFeatures,
 } from './lib/features.mjs'
+import {
+  extensionSnapshot,
+  extensionAsset,
+  syncExtension,
+  syncDueExtensions,
+  grantExtensionSecrets,
+  setExtensionPin,
+} from './lib/extensions.mjs'
+import { redactSecrets } from './lib/secrets.mjs'
 import { preview, approveChange, undoChange, site, actionFiles } from './lib/evolution.mjs'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
@@ -48,11 +58,128 @@ import {
   refreshCodexQuota,
   usageSummary,
 } from './lib/engines.mjs'
+import { listEngineModels, validateEngineModel } from './lib/engine-model.mjs'
+import { testHelperApi, routeRequestFast } from './lib/helper-api.mjs'
 import { onActivity, inbox } from './lib/store.mjs'
-import { enqueue, stopCard, recover, supplement } from './lib/agent.mjs'
+import {
+  enqueue,
+  stopCard,
+  recover,
+  supplement,
+  dispatchAsyncDevelop,
+  getLiveProgress,
+  allLiveProgress,
+  getLiveRevision,
+  onLiveProgress,
+} from './lib/agent.mjs'
 import * as github from './lib/github.mjs'
+import * as gmail from './lib/gmail.mjs'
+import * as notion from './lib/notion.mjs'
+import {
+  recordSyncSuccess,
+  recordSyncFailure,
+  resetSyncHealth,
+  connectorStatus,
+} from './lib/syncruns.mjs'
 
-process.once('exit', closeConversations)
+const sseClients = new Set()
+let sseHeartbeatTimer = null
+let sseRevisionTimer = null
+let lastBroadcastRevision = revision
+
+function writeSse(res, event, data) {
+  try {
+    if (res.writableEnded || res.destroyed) return false
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function broadcastSse(event, data) {
+  if (!sseClients.size) return
+  for (const client of [...sseClients]) {
+    if (!writeSse(client, event, data)) {
+      sseClients.delete(client)
+      try {
+        client.end()
+      } catch {}
+    }
+  }
+  if (!sseClients.size) stopSseTimers()
+}
+
+function broadcastStateIfChanged(force = false) {
+  if (!sseClients.size) {
+    lastBroadcastRevision = revision
+    return
+  }
+  if (!force && revision === lastBroadcastRevision) return
+  lastBroadcastRevision = revision
+  broadcastSse('state', { revision, ts: Date.now() })
+}
+
+function ensureSseTimers() {
+  if (!sseHeartbeatTimer) {
+    sseHeartbeatTimer = setInterval(() => {
+      if (!sseClients.size) return stopSseTimers()
+      const line = `: ping ${Date.now()}\n\n`
+      for (const client of [...sseClients]) {
+        try {
+          if (client.writableEnded || client.destroyed) sseClients.delete(client)
+          else client.write(line)
+        } catch {
+          sseClients.delete(client)
+        }
+      }
+      if (!sseClients.size) stopSseTimers()
+    }, 20000)
+    sseHeartbeatTimer.unref()
+  }
+  if (!sseRevisionTimer) {
+    sseRevisionTimer = setInterval(() => {
+      if (!sseClients.size) return stopSseTimers()
+      broadcastStateIfChanged(false)
+    }, 250)
+    sseRevisionTimer.unref()
+  }
+}
+
+function stopSseTimers() {
+  if (sseHeartbeatTimer) {
+    clearInterval(sseHeartbeatTimer)
+    sseHeartbeatTimer = null
+  }
+  if (sseRevisionTimer) {
+    clearInterval(sseRevisionTimer)
+    sseRevisionTimer = null
+  }
+}
+
+function closeSseClients() {
+  stopSseTimers()
+  for (const client of [...sseClients]) {
+    try {
+      client.end()
+    } catch {}
+  }
+  sseClients.clear()
+}
+
+onLiveProgress((evt) => {
+  if (!evt || !sseClients.size) return
+  if (evt.type === 'progress') {
+    broadcastSse('progress', { cardId: evt.cardId, bot: evt.bot, live: evt.live })
+  } else if (evt.type === 'state') {
+    broadcastStateIfChanged(true)
+  }
+})
+
+process.once('exit', () => {
+  closeSseClients()
+  closeConversations()
+})
 const port = Number(process.env.OPENLIFE_PORT || 4317)
 const token = randomUUID()
 const instance = randomUUID()
@@ -90,15 +217,45 @@ function snapshot() {
   data.watches = all('watches').filter((w) => w.account === settings().github)
   data.features = featureState()
   data.featureMeta = featureCatalog()
+  data.extensions = extensionSnapshot()
   data.memory = memorySnapshot()
   data.release = all('releases').at(-1)?.title
-  data.cards = data.cards.map(({ files, photo, ...c }) => ({
-    ...c,
-    attachments: files?.map((f) => f.name),
-  }))
+  data.cards = data.cards.map(({ files, photo, ...c }) => {
+    const live = c.state === 'running' ? getLiveProgress(c.id) : null
+    return {
+      ...c,
+      attachments: files?.map((f) => f.name),
+      ...(live ? { live } : {}),
+    }
+  })
+  const prefs = settings()
+  const connectors = {
+    github: {
+      connected: !!prefs.github,
+      account: prefs.github || '',
+      ...connectorStatus('github', !!prefs.github),
+    },
+    gmail: {
+      connected: !!prefs.gmail?.email,
+      email: prefs.gmail?.email || '',
+      watch: prefs.gmail?.watch !== false,
+      query: prefs.gmail?.query || '',
+      credentials: gmail.credentialsSummary(),
+      auth: gmail.authStatus(),
+      ...connectorStatus('gmail', !!prefs.gmail?.email),
+    },
+    notion: {
+      connected: !!prefs.notion?.botId,
+      workspaceName: prefs.notion?.workspaceName || '',
+      name: prefs.notion?.name || '',
+      watch: prefs.notion?.watch !== false,
+      ...connectorStatus('notion', !!prefs.notion?.botId),
+    },
+  }
   return {
     ...data,
-    settings: settings(),
+    settings: prefs,
+    connectors,
     engines: installed,
     installed,
     preferredEngine: preferredEngine(),
@@ -173,6 +330,17 @@ function changeCard({ id, op, text, outcome, time, until, files, photo, bot }) {
   }
   if (op === 'retry') {
     check(c.state === 'error' || c.state === 'cancelled', '任务已重新运行')
+    if (c.asyncCoding) {
+      const botObj = requireItem('bots', c.bot)
+      const parentObj = c.parent ? get('cards', c.parent) : c
+      const dispatched = dispatchAsyncDevelop(botObj, parentObj, {
+        task: c.request,
+        request: c.request,
+        surface: c.surface || 'full',
+        title: c.title,
+      })
+      return finish('已重新启动后台开发', { child: dispatched.cardId })
+    }
     const child = enqueue({
       bot: c.bot,
       request: c.request,
@@ -180,6 +348,7 @@ function changeCard({ id, op, text, outcome, time, until, files, photo, bot }) {
       photo: c.photo,
       trigger: c.trigger || (c.origin ? 'retry' : 'owner'),
       delegated: c.delegated,
+      readOnly: c.readOnly,
       route: c.route?.slice(0, -1),
       report: c.report,
       reportTo: c.reportTo,
@@ -257,7 +426,7 @@ function changeCard({ id, op, text, outcome, time, until, files, photo, bot }) {
     if (c.type === 'suggestion' || c.type === 'ask') forgetFollowup(c)
     return finish(c.action ? '已拒绝' : c.type === 'suggestion' ? '已谢绝' : '已处理')
   }
-  if (op === 'approve' && c.action && !['github', 'app_edit'].includes(c.type)) {
+  if (op === 'approve' && c.action && !['github', 'gmail', 'notion', 'app_edit', 'ext_action', 'access'].includes(c.type)) {
     const result = c.type === 'local' ? applyExtension(c.bot, c.action) : applyLocal(c, { time })
     if (c.after) {
       const next = c.after
@@ -284,25 +453,142 @@ function changeCard({ id, op, text, outcome, time, until, files, photo, bot }) {
 async function publishCard(id) {
   const card = transaction(() => {
     const c = requireItem('cards', id)
-    check(
-      c.state === 'open' &&
-        c.type === 'github' &&
-        c.action?.account === settings().github &&
-        requireItem('bots', c.bot).github,
-      '请检查 GitHub 连接和助手权限',
-    )
+    check(c.state === 'open', '这张卡片已处理')
+    if (c.type === 'github') {
+      check(
+        c.action?.account === settings().github && requireItem('bots', c.bot).github,
+        '请检查 GitHub 连接和助手权限',
+      )
+    } else if (c.type === 'gmail') {
+      check(
+        c.action?.account === settings().gmail?.email && requireItem('bots', c.bot).gmail,
+        '请检查 Gmail 连接和助手权限',
+      )
+    } else if (c.type === 'notion') {
+      check(
+        c.action?.workspace === settings().notion?.botId && requireItem('bots', c.bot).notion,
+        '请检查 Notion 连接和助手权限',
+      )
+    } else if (c.type === 'ext_action') {
+      check(c.action?.module && c.action?.action, '扩展操作参数无效')
+      requireItem('bots', c.bot)
+    } else {
+      throw new Error('该卡片不支持外部发布')
+    }
     return put('cards', { ...c, state: 'sending' })
   })
+  const serviceName =
+    card.type === 'gmail'
+      ? 'Gmail'
+      : card.type === 'notion'
+        ? 'Notion'
+        : card.type === 'ext_action'
+          ? '扩展服务'
+          : 'GitHub'
   try {
-    const url = await github.publish(card.action.account, card.action)
-    return put('cards', { ...card, state: 'done', applied: true, url, result: '已发布' })
+    let url = ''
+    let result = '已发布'
+    if (card.type === 'github') {
+      url = await github.publish(card.action.account, card.action)
+      result = '已发布'
+    } else if (card.type === 'gmail') {
+      url = await gmail.publish(card.action)
+      result = card.action.operation === 'draft' ? '已保存草稿' : '已发送'
+    } else if (card.type === 'notion') {
+      url = await notion.publish(card.action)
+      result = '已写入 Notion'
+    } else {
+      const extResult = await applyExtensionAsync(card.bot, card.action)
+      url = extResult?.url || ''
+      result = extResult?.result || '已完成'
+    }
+    return put('cards', { ...card, state: 'done', applied: true, url, result })
   } catch (error) {
     return put('cards', {
       ...card,
       state: 'uncertain',
-      result: '无法确认发布结果，请在 GitHub 核实。' + error.message,
+      result: `无法确认发布结果，请在 ${serviceName} 核实。` + redactSecrets(error?.message || ''),
     })
   }
+}
+
+async function grantAccessCard({ cardId, values = {} } = {}) {
+  const c = requireItem('cards', cardId)
+  check(c.state === 'open' && c.type === 'access' && c.action, '这张授权卡片已处理或无效')
+  const targetType = c.action.targetType
+  const vals = values && typeof values === 'object' && !Array.isArray(values) ? values : {}
+
+  if (targetType === 'extension') {
+    grantExtensionSecrets(c.action.targetId, vals)
+  } else if (targetType === 'notion') {
+    const token = typeof vals.token === 'string' ? vals.token : ''
+    const info = await notion.connect(token)
+    transaction(() => {
+      put('settings', {
+        ...settings(),
+        notion: {
+          ...info,
+          watch: true,
+          connectedAt: Date.now(),
+          lastSync: null,
+          syncError: '',
+        },
+      })
+      resetSyncHealth('notion')
+    })
+  } else if (targetType === 'gmail') {
+    if (vals.rawJson || vals.clientId || vals.clientSecret) {
+      gmail.saveCredentials({
+        clientId: vals.clientId,
+        clientSecret: vals.clientSecret,
+        rawJson: vals.rawJson,
+      })
+    } else {
+      check(
+        settings().gmail?.email || gmail.credentialsSummary().configured,
+        '请先填写 Google OAuth 凭据或完成 Gmail 授权',
+      )
+    }
+  } else if (targetType === 'github') {
+    check(installed.gh, '请先安装 GitHub CLI')
+    const account = await github.identity()
+    put('settings', { ...settings(), github: account, lastSync: null, syncError: '' })
+  } else {
+    throw new Error('不支持的授权目标类型')
+  }
+
+  return transaction(() => {
+    const fresh = requireItem('cards', cardId)
+    check(fresh.state === 'open' && fresh.type === 'access', '这张授权卡片已处理')
+    let childId
+    if (fresh.after) {
+      const next = fresh.after
+      const route = Array.isArray(fresh.route) ? fresh.route : [fresh.bot]
+      check(
+        next.self ? next.bot === fresh.bot : !route.includes(next.bot) && route.length < 3,
+        '无法继续转交',
+      )
+      const child = enqueue({
+        bot: next.bot,
+        request: next.task,
+        trigger: 'handoff',
+        delegated: true,
+        parent: fresh.id,
+        route: next.self ? route.slice(0, -1) : route,
+        origin: '授权完成，继续执行',
+      })
+      childId = child.id
+    }
+    const doneCard = put('cards', {
+      ...fresh,
+      state: 'done',
+      applied: true,
+      pinned: false,
+      result: '已安全保存凭据',
+      ...(childId ? { child: childId } : {}),
+    })
+    return { card: doneCard, ...(childId ? { child: childId } : {}) }
+  })
 }
 
 let polling = false
@@ -416,14 +702,129 @@ async function syncGithub() {
         })
       }
       put('settings', { ...settings(), lastSync: Date.now(), syncError: '' })
+      recordSyncSuccess('github', updates.length + newCount)
     })
     return { count: updates.length + newCount }
   } catch (error) {
-    if (settings().github === account)
+    if (settings().github === account) {
       put('settings', { ...settings(), syncError: '同步失败，请检查网络或账号授权' })
+      recordSyncFailure('github', error)
+    }
     throw error
   } finally {
     syncing = false
+  }
+}
+
+let syncingGmail = false
+function gmailOwner() {
+  const bots = all('bots').filter((b) => b.gmail && !b.paused)
+  return bots.find((b) => b.id === 'assistant') || bots[0]
+}
+async function syncGmail() {
+  check(!syncingGmail, 'Gmail 正在同步，请稍后再试')
+  const prefs = settings()
+  const account = prefs.gmail?.email
+  const owner = gmailOwner()
+  check(account && owner, '请先连接 Gmail 并在配置中允许一位助手访问')
+  syncingGmail = true
+  try {
+    const items = await gmail.syncRecent({ query: prefs.gmail?.query || '' })
+    if (settings().gmail?.email !== account || gmailOwner()?.id !== owner.id) return
+    let newCount = 0
+    transaction(() => {
+      for (const m of items.reverse()) {
+        const id = 'gmail/' + account + '/' + m.id
+        if (get('cards', id)) continue
+        newCount++
+        put('cards', {
+          id,
+          type: 'source',
+          sourceKind: 'gmail',
+          bot: owner.id,
+          state: 'open',
+          title: m.subject || '(无主题)',
+          origin: 'Gmail · 新邮件',
+          body: ['发件人：' + (m.from || '未知'), m.date ? '时间：' + m.date : '', '', m.snippet || '']
+            .filter((line, idx) => line || idx === 2)
+            .join('\n'),
+          url: m.url,
+          sourceTime: m.internalDate || m.date || Date.now(),
+          proactiveNotice: true,
+        })
+      }
+      const cur = settings()
+      if (cur.gmail) put('settings', { ...cur, gmail: { ...cur.gmail, lastSync: Date.now(), syncError: '' } })
+      recordSyncSuccess('gmail', newCount)
+    })
+    return { count: newCount }
+  } catch (error) {
+    if (settings().gmail?.email === account) {
+      const cur = settings()
+      if (cur.gmail) {
+        put('settings', { ...cur, gmail: { ...cur.gmail, syncError: String(error?.message || '同步失败').slice(0, 200) } })
+      }
+      recordSyncFailure('gmail', error)
+    }
+    throw error
+  } finally {
+    syncingGmail = false
+  }
+}
+
+let syncingNotion = false
+function notionOwner() {
+  const bots = all('bots').filter((b) => b.notion && !b.paused)
+  return bots.find((b) => b.id === 'assistant') || bots[0]
+}
+async function syncNotion() {
+  check(!syncingNotion, 'Notion 正在同步，请稍后再试')
+  const prefs = settings()
+  const botId = prefs.notion?.botId
+  const owner = notionOwner()
+  check(botId && owner, '请先连接 Notion 并在配置中允许一位助手访问')
+  syncingNotion = true
+  try {
+    const sinceMs = Number(prefs.notion?.lastSync || Date.now() - 24 * 3600000)
+    const items = await notion.syncRecent({ sinceMs })
+    if (settings().notion?.botId !== botId || notionOwner()?.id !== owner.id) return
+    let newCount = 0
+    transaction(() => {
+      for (const item of items.reverse()) {
+        const id = 'notion/' + botId + '/' + item.id
+        const prev = get('cards', id)
+        if (prev?.sourceTime && prev.sourceTime >= item.lastEditedTime) continue
+        newCount++
+        put('cards', {
+          id,
+          created: prev?.created || Date.now(),
+          type: 'source',
+          sourceKind: 'notion',
+          bot: owner.id,
+          state: 'open',
+          title: item.title || '无标题',
+          origin: item.object === 'database' ? 'Notion · 数据库更新' : 'Notion · 页面更新',
+          body: `${item.object === 'database' ? '数据库' : '页面'}已于 ${item.lastEditedTime || '近期'} 更新`,
+          url: item.url,
+          sourceTime: item.lastEditedTime || new Date().toISOString(),
+        })
+      }
+      const cur = settings()
+      if (cur.notion) put('settings', { ...cur, notion: { ...cur.notion, lastSync: Date.now(), syncError: '' } })
+      recordSyncSuccess('notion', newCount)
+    })
+    return { count: newCount }
+  } catch (error) {
+    if (settings().notion?.botId === botId) {
+      const cur = settings()
+      if (cur.notion) {
+        put('settings', { ...cur, notion: { ...cur.notion, syncError: String(error?.message || '同步失败').slice(0, 200) } })
+      }
+      recordSyncFailure('notion', error)
+    }
+    throw error
+  } finally {
+    syncingNotion = false
   }
 }
 async function act({ type, data = {} }) {
@@ -450,9 +851,117 @@ async function act({ type, data = {} }) {
     transaction(() => {
       for (const w of all('watches')) drop('watches', w.id)
       put('settings', { ...settings(), github: null, lastSync: null, syncError: '' })
+      resetSyncHealth('github')
     })
     return {}
   }
+  if (type === 'gmailSaveCredentials') {
+    return gmail.saveCredentials(data)
+  }
+  if (type === 'gmailStartAuth') {
+    return gmail.startAuth('http://127.0.0.1:' + port + '/oauth/gmail/callback')
+  }
+  if (type === 'gmailDisconnect') {
+    gmail.disconnect()
+    transaction(() => {
+      put('settings', { ...settings(), gmail: null })
+      resetSyncHealth('gmail')
+    })
+    return { connected: false }
+  }
+  if (type === 'gmailClearCredentials') {
+    gmail.clearCredentials()
+    transaction(() => {
+      put('settings', { ...settings(), gmail: null })
+      resetSyncHealth('gmail')
+    })
+    return { configured: false }
+  }
+  if (type === 'gmailSync') return syncGmail()
+  if (type === 'gmailWatch') {
+    const cur = settings()
+    check(cur.gmail?.email, '请先连接 Gmail')
+    const nextGmail = {
+      ...cur.gmail,
+      ...(data.watch !== undefined ? { watch: !!data.watch } : {}),
+      ...(data.query !== undefined ? { query: str(String(data.query || ''), 300, true) } : {}),
+    }
+    put('settings', { ...cur, gmail: nextGmail })
+    return { gmail: nextGmail }
+  }
+  if (type === 'notionConnect') {
+    const info = await notion.connect(data.token)
+    transaction(() => {
+      put('settings', {
+        ...settings(),
+        notion: {
+          ...info,
+          watch: true,
+          connectedAt: Date.now(),
+          lastSync: null,
+          syncError: '',
+        },
+      })
+      resetSyncHealth('notion')
+    })
+    return info
+  }
+  if (type === 'notionDisconnect') {
+    notion.disconnect()
+    transaction(() => {
+      put('settings', { ...settings(), notion: null })
+      resetSyncHealth('notion')
+    })
+    return { connected: false }
+  }
+  if (type === 'notionSync') return syncNotion()
+  if (type === 'notionWatch') {
+    const cur = settings()
+    check(cur.notion?.botId, '请先连接 Notion')
+    const nextNotion = { ...cur.notion, watch: !!data.watch }
+    put('settings', { ...cur, notion: nextNotion })
+    return { notion: nextNotion }
+  }
+  if (type === 'testHelperApi') return testHelperApi(data)
+  if (type === 'route') return routeRequestFast(data?.text, all('bots'))
+  if (type === 'bot') {
+    const payload = data && typeof data === 'object' ? { ...data } : {}
+    let warning = ''
+    const requestedModel = typeof payload.model === 'string' ? payload.model.trim() : ''
+    if (requestedModel && ['codex', 'antigravity', 'claude'].includes(payload.engine)) {
+      const valid = await validateEngineModel(payload.engine, requestedModel)
+      if (!valid?.ok) {
+        const err = new Error(valid?.error || '所选模型不可用，请重新选择')
+        err.httpStatus = 400
+        err.payload = {
+          error: valid?.error || '所选模型不可用，请重新选择',
+          models: valid?.models || [],
+        }
+        throw err
+      }
+      payload.model = valid.model ?? requestedModel
+      if (valid.warning) warning = valid.warning
+    }
+    const saved = transaction(() => {
+      const prevBot = payload?.id ? get('bots', payload.id) : null
+      const result = manage('bot', payload)
+      check(result, '操作不可用')
+      if (
+        prevBot &&
+        (Boolean(result?.inheritEngineTools) !== Boolean(prevBot.inheritEngineTools) ||
+          (result?.effort || '') !== (prevBot.effort || '') ||
+          (result?.engine || '') !== (prevBot.engine || '') ||
+          (result?.model || '') !== (prevBot.model || ''))
+      ) {
+        closeConversation(result.id)
+      }
+      return result
+    })
+    return warning ? { ...saved, warning } : saved
+  }
+  if (type === 'extSync') return syncExtension(data.id)
+  if (type === 'extPin') return setExtensionPin(data.id, !!data.pin)
+  if (type === 'grantAccess') return grantAccessCard(data)
   if (type === 'applySource') return approveChange(data.id, data.key)
   if (type === 'undoSource') return undoChange()
   if (type === 'sync') return syncGithub()
@@ -506,8 +1015,12 @@ async function act({ type, data = {} }) {
         jobId: job.id,
       })
     }
+    const prevInherit = type === 'settings' ? settings()?.inheritEngineTools === true : null
     const result = manage(type, data)
     check(result, '操作不可用')
+    if (type === 'settings' && (settings()?.inheritEngineTools === true) !== prevInherit) {
+      closeConversations()
+    }
     return result
   })
 }
@@ -522,8 +1035,9 @@ async function checkIdle() {
   }
   check(requests <= 1, '有其他写入请求正在处理，请稍后再试。')
   check(github.loginStatus().status !== 'waiting', '正在等待 GitHub 登录授权，请完成后再试。')
+  check(gmail.authStatus().status !== 'waiting', '正在等待 Gmail OAuth 授权，请完成后再试。')
   const sending = all('cards').find((c) => c.state === 'sending')
-  check(!sending, '正在向 GitHub 发布内容，请等待完成后再试。')
+  check(!sending, '正在向外部服务发布内容，请等待完成后再试。')
   const activeOwner = all('cards').find((c) => c.state === 'running' && c.trigger === 'owner')
   if (activeOwner) {
     const botName = get('bots', activeOwner.bot)?.name || activeOwner.bot
@@ -553,18 +1067,108 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { ...basicHeaders, 'Content-Type': mime })
       return res.end(req.url === '/' ? bytes.toString().replace('CSRF_TOKEN', token) : bytes)
     }
+    if (req.method === 'GET' && req.url.startsWith('/ext/')) {
+      const match = req.url.match(/^\/ext\/([a-z][a-z0-9_-]{0,40})\/page\.(js|css)(?:\?[^#]*)?$/)
+      const asset = match ? extensionAsset(match[1], match[2]) : null
+      if (!asset) {
+        res.writeHead(404, { ...basicHeaders, 'Content-Type': 'text/plain; charset=utf-8' })
+        return res.end('Not Found')
+      }
+      res.writeHead(200, { ...basicHeaders, 'Content-Type': asset.contentType })
+      return res.end(asset.body)
+    }
     if (req.method === 'GET' && req.url === '/health')
       return json(res, { app: 'openlife', instance, ready, rollback })
+    if (req.method === 'GET' && req.url.startsWith('/oauth/gmail/callback')) {
+      const esc = (s) =>
+        String(s ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+      const htmlPage = (title, msg, ok) => {
+        res.writeHead(ok ? 200 : 400, { ...basicHeaders, 'Content-Type': 'text/html; charset=utf-8' })
+        res.end(
+          `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font-family:system-ui,sans-serif;max-width:460px;margin:14vh auto;padding:24px;color:#181e2a;background:#f7f8fa}main{background:#fff;border:1px solid #e5e7eb;border-radius:14px;padding:28px;box-shadow:0 4px 20px rgba(0,0,0,.04)}h1{font-size:18px;margin:0 0 10px}p{font-size:14px;color:#4b5563;line-height:1.6;margin:0 0 20px}a{display:inline-block;padding:8px 14px;border-radius:8px;background:#181e2a;color:#fff;text-decoration:none;font-size:13px}</style></head><body><main><h1>${esc(title)}</h1><p>${esc(msg)}</p><a href="/">返回 OpenLife</a></main></body></html>`,
+        )
+      }
+      try {
+        const parsed = new URL(req.url, origin)
+        const result = await gmail.completeAuth({
+          code: parsed.searchParams.get('code') || '',
+          state: parsed.searchParams.get('state') || '',
+          error: parsed.searchParams.get('error') || '',
+        })
+        transaction(() => {
+          const cur = settings()
+          put('settings', {
+            ...cur,
+            gmail: {
+              email: result.email,
+              connectedAt: Date.now(),
+              watch: cur.gmail?.watch !== false,
+              query: cur.gmail?.query || '',
+              lastSync: null,
+              syncError: '',
+            },
+          })
+          resetSyncHealth('gmail')
+        })
+        return htmlPage('Gmail 已连接', `已成功绑定 ${result.email}，你可以关闭此标签页并返回 OpenLife。`, true)
+      } catch (err) {
+        return htmlPage('Gmail 授权未完成', String(err?.message || '请返回 OpenLife 重新发起授权'), false)
+      }
+    }
+    const parsedUrl = new URL(req.url, origin)
+    if (req.method === 'GET' && parsedUrl.pathname === '/api/events') {
+      const sseToken = req.headers['x-openlife'] || parsedUrl.searchParams.get('token') || ''
+      check(sseToken === token, '服务已重新启动，请刷新页面')
+      check(sseClients.size < 32, '实时连接数已达上限，请关闭多余标签页')
+      req.socket?.setTimeout?.(0)
+      res.writeHead(200, {
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'no-referrer',
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      })
+      res.flushHeaders?.()
+      sseClients.add(res)
+      lastBroadcastRevision = revision
+      ensureSseTimers()
+      const cleanup = () => {
+        if (!sseClients.delete(res)) return
+        if (!sseClients.size) stopSseTimers()
+      }
+      req.on('close', cleanup)
+      res.on('close', cleanup)
+      res.on('error', cleanup)
+      writeSse(res, 'ready', { revision, live: allLiveProgress(), ts: Date.now() })
+      return
+    }
     check(req.headers['x-openlife'] === token, '服务已重新启动，请刷新页面')
-    if (req.method === 'GET' && req.url === '/api') {
+    if (req.method === 'GET' && parsedUrl.pathname === '/api/models') {
+      const engine = (parsedUrl.searchParams.get('engine') || '').trim()
+      check(['codex', 'antigravity', 'claude'].includes(engine), '请选择有效引擎（codex / antigravity / claude）')
+      const refresh =
+        parsedUrl.searchParams.get('refresh') === '1' || parsedUrl.searchParams.get('refresh') === 'true'
+      const modelsResult = await listEngineModels(engine, { refresh })
+      return json(res, modelsResult)
+    }
+    if (req.method === 'GET' && (parsedUrl.pathname === '/api' || parsedUrl.pathname === '/api/state')) {
       const login = github.loginStatus()
+      const gmailAuth = gmail.authStatus()
       const agy = agySnapshot()
       const tag =
         '"' +
         [
           revision,
+          getLiveRevision(),
           login.status,
           Boolean(login.code),
+          gmailAuth.status,
           Number(!!installed.codex),
           Number(!!installed.claude),
           Number(!!installed.antigravity),
@@ -597,6 +1201,7 @@ const server = createServer(async (req, res) => {
       await checkIdle()
       ready = false
       clearInterval(interval)
+      closeSseClients()
       json(res, { stopping: true })
       server.close(() => process.exit(0))
       return
@@ -616,6 +1221,7 @@ const server = createServer(async (req, res) => {
           ready = false
           clearInterval(interval)
           const shutdown = () => {
+            closeSseClients()
             server.close(() => process.exit(75))
             setTimeout(() => process.exit(75), 1500).unref()
           }
@@ -623,15 +1229,32 @@ const server = createServer(async (req, res) => {
           if (res.destroyed) shutdown()
           return json(res, { result: { ...result, instance } })
         }
+        broadcastStateIfChanged(false)
         return json(res, { result, state: snapshot() })
       } finally {
         if (!restart) updating = false
       }
     }
     const result = await act(payload)
-    json(res, { result, state: snapshot() })
+    broadcastStateIfChanged(false)
+    json(res, {
+      result,
+      ...(result && typeof result === 'object' && result.warning ? { warning: result.warning } : {}),
+      state: snapshot(),
+    })
   } catch (error) {
-    json(res, { error: error.message }, 400)
+    if (error?.payload && typeof error.payload === 'object') {
+      json(
+        res,
+        {
+          ...error.payload,
+          error: redactSecrets(error.payload.error || error.message || '请求失败'),
+        },
+        error.httpStatus || 400,
+      )
+    } else {
+      json(res, { error: redactSecrets(error?.message || '请求失败') }, 400)
+    }
   } finally {
     if (write) requests--
   }
@@ -640,6 +1263,8 @@ const server = createServer(async (req, res) => {
 let lastReview = 0,
   lastPrune = 0
 let lastSyncAttempt = 0,
+  lastGmailSyncAttempt = 0,
+  lastNotionSyncAttempt = 0,
   interval
 function tick(starting = false) {
   if ((!ready && !starting) || updating) return
@@ -675,10 +1300,29 @@ function tick(starting = false) {
     lastSyncAttempt = Date.now()
     syncGithub().catch(() => {})
   }
+  if (
+    settings().gmail?.email &&
+    settings().gmail?.watch !== false &&
+    gmailOwner() &&
+    Date.now() - Math.max(lastGmailSyncAttempt, settings().gmail?.lastSync || 0) > 600000
+  ) {
+    lastGmailSyncAttempt = Date.now()
+    syncGmail().catch(() => {})
+  }
+  if (
+    settings().notion?.botId &&
+    settings().notion?.watch !== false &&
+    notionOwner() &&
+    Date.now() - Math.max(lastNotionSyncAttempt, settings().notion?.lastSync || 0) > 900000
+  ) {
+    lastNotionSyncAttempt = Date.now()
+    syncNotion().catch(() => {})
+  }
   const timersDue = +now - lastReview > 59000
   if (timersDue) {
     lastReview = +now
     void pollWatches().catch(() => {})
+    void syncDueExtensions(+now).catch(() => {})
     if (installed.codex) void refreshCodexQuota().catch(() => {})
     reviewTick(enqueue, +now)
   }

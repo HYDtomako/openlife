@@ -206,6 +206,11 @@ function hasRollbackTarget(runtimeInfo) {
   const record = readJsonSafe(join(archiveDir, 'history.json'), null)
   if (!record || !Array.isArray(record.rows) || !record.rows.length) return false
   if (record.site && resolve(record.site) !== resolve(runtimeInfo.runtimeDir)) return false
+  const installedHash = String(
+    readJsonSafe(join(runtimeInfo.runtimeDir, '.template-manifest.json'), null)?.hash || '',
+  ).trim()
+  const recordedHash = typeof record.templateHash === 'string' ? record.templateHash.trim() : ''
+  if ((recordedHash || installedHash) && recordedHash !== installedHash) return false
   const validRows = record.rows.filter(
     (row) => row && !row.failed && typeof row.id === 'string' && existsSync(join(archiveDir, row.id + '.json')),
   )
@@ -214,12 +219,14 @@ function hasRollbackTarget(runtimeInfo) {
 
   const snap = readJsonSafe(join(archiveDir, validRows[0].id + '.json'), null)
   if (!snap || typeof snap !== 'object') return false
-  const webName = /^[a-zA-Z][\w-]*\.(?:jsx|css)$/
+  const webName = /^[a-zA-Z][\w-]*\.(?:jsx?|css)$/
   for (const [name, saved] of Object.entries(snap)) {
     if (name === 'dist/app.js' || name === 'dist/app.css' || typeof saved !== 'string') continue
-    const filePath = webName.test(name)
-      ? join(runtimeInfo.runtimeDir, 'web', name)
-      : join(runtimeInfo.runtimeDir, name)
+    const filePath = name.startsWith('extensions/')
+      ? join(runtimeInfo.dataDir, name)
+      : webName.test(name)
+        ? join(runtimeInfo.runtimeDir, 'web', name)
+        : join(runtimeInfo.runtimeDir, name)
     if (!existsSync(filePath)) return true
     try {
       if (readFileSync(filePath, 'utf8') !== saved) return true

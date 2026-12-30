@@ -1,6 +1,6 @@
 import { SourceSummary } from './source'
 import { tone, excerpt, roleLabel } from './navigation'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {
@@ -25,6 +25,10 @@ import {
   Terminal,
   RefreshCw,
   SlidersHorizontal,
+  Eye,
+  EyeOff,
+  KeyRound,
+  ShieldCheck,
 } from 'lucide-react'
 import {
   useApp,
@@ -145,13 +149,18 @@ function formatEngineModel(engine, model) {
   const engineLabel = engine ? engineNames[engine] || engine : ''
   return [engineLabel, model || ''].filter(Boolean).join(' / ')
 }
-const riskyAction = (c) => ['github', 'app_edit', 'local', 'bot_pause'].includes(c.type)
+const riskyAction = (c) =>
+  ['github', 'gmail', 'notion', 'app_edit', 'local', 'bot_pause', 'ext_action'].includes(c.type)
 const labels = {
   result: '待阅读',
   source: '待查看',
   app_edit: '源码改动',
   schedule: '定时任务',
   github: '发布审批',
+  gmail: '邮件审批',
+  notion: 'Notion 审批',
+  access: '需要授权',
+  ext_action: '扩展操作审批',
   ask: '等你回复',
   goal: '目标确认',
   progress: '补充进展',
@@ -164,8 +173,11 @@ const labels = {
 const confirms = {
   app_edit: '审阅修改',
   local: '确认执行',
+  ext_action: '确认执行',
   schedule: '开启简报',
   github: '确认发布',
+  gmail: '确认发送',
+  notion: '确认写入',
   goal: '保存目标',
   progress: '保存进展',
   watch: '确认关注',
@@ -214,22 +226,215 @@ export function Article({ body }) {
     </div>
   )
 }
+function renderStepText(text) {
+  const str = String(text || '')
+  const regex = /https:\/\/[^\s<>()[\]"'，。；、]+/g
+  const nodes = []
+  let lastIndex = 0
+  let match
+  while ((match = regex.exec(str)) !== null) {
+    if (match.index > lastIndex) nodes.push(str.slice(lastIndex, match.index))
+    let url = match[0]
+    let trail = ''
+    while (/[.,;:!?)]$/.test(url)) {
+      trail = url.slice(-1) + trail
+      url = url.slice(0, -1)
+    }
+    if (url.startsWith('https://') && url.length > 8) {
+      nodes.push(
+        <a key={match.index} href={url} target="_blank" rel="noreferrer">
+          {url}
+        </a>,
+      )
+    } else {
+      nodes.push(match[0])
+      trail = ''
+    }
+    if (trail) nodes.push(trail)
+    lastIndex = match.index + match[0].length
+  }
+  if (lastIndex < str.length) nodes.push(str.slice(lastIndex))
+  return nodes
+}
+function AccessCardForm({ card, values, setValues, readonly, onSubmit }) {
+  const { state, act, go, toast } = useApp()
+  const [revealed, setRevealed] = useState({})
+  const [shortcutBusy, setShortcutBusy] = useState(false)
+  const a = card.action || {}
+  const steps = Array.isArray(a.steps) ? a.steps : []
+  const fields = Array.isArray(a.fields) ? a.fields : []
+  const targetType = a.targetType || ''
+  const targetLabel =
+    targetType === 'github'
+      ? 'GitHub'
+      : targetType === 'gmail'
+        ? 'Gmail'
+        : targetType === 'notion'
+          ? 'Notion'
+          : a.targetId || '自定义扩展'
+
+  async function triggerGithubConnect() {
+    if (shortcutBusy) return
+    setShortcutBusy(true)
+    const res = await act('connect', {})
+    setShortcutBusy(false)
+    if (res?.account) toast('已连接 GitHub @' + res.account)
+  }
+
+  async function triggerGmailAuth() {
+    if (shortcutBusy) return
+    setShortcutBusy(true)
+    const res = await act('gmailStartAuth', {})
+    setShortcutBusy(false)
+    if (res?.authUrl) {
+      window.open(res.authUrl, '_blank', 'noopener,noreferrer')
+      toast('已打开 Google 授权页面，完成后回到此处点击继续')
+    }
+  }
+
+  return (
+    <div className="proposal accessBox">
+      <div className="accessHead">
+        <KeyRound size={15} />
+        <b>授权目标 · {targetLabel}</b>
+      </div>
+      {steps.length > 0 && (
+        <ol className="accessSteps">
+          {steps.map((step, idx) => (
+            <li key={idx}>{renderStepText(step)}</li>
+          ))}
+        </ol>
+      )}
+      {!readonly && fields.length > 0 && (
+        <form
+          className="accessFields"
+          autoComplete="off"
+          onSubmit={(e) => {
+            e.preventDefault()
+            onSubmit?.()
+          }}
+        >
+          {fields.map((field) => {
+            const key = field.key
+            const kind = field.kind || (field.secret === false ? 'text' : 'password')
+            const isPassword = kind === 'password'
+            const val = values[key] ?? ''
+            const shown = !!revealed[key]
+            return (
+              <div key={key} className="accessField">
+                <label htmlFor={`access-${card.id}-${key}`}>
+                  <span>{field.label || key}</span>
+                  {field.hint && <small>{field.hint}</small>}
+                </label>
+                {kind === 'textarea' ? (
+                  <textarea
+                    id={`access-${card.id}-${key}`}
+                    rows={3}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={field.placeholder || ''}
+                    value={val}
+                    onChange={(e) => setValues((prev) => ({ ...prev, [key]: e.target.value }))}
+                  />
+                ) : (
+                  <div className="accessInputWrap">
+                    <input
+                      id={`access-${card.id}-${key}`}
+                      type={isPassword && !shown ? 'password' : 'text'}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={field.placeholder || ''}
+                      value={val}
+                      onChange={(e) => setValues((prev) => ({ ...prev, [key]: e.target.value }))}
+                    />
+                    {isPassword && (
+                      <button
+                        type="button"
+                        className="accessToggleEye"
+                        aria-label={shown ? '隐藏内容' : '显示内容'}
+                        title={shown ? '隐藏内容' : '显示内容'}
+                        onClick={() => setRevealed((prev) => ({ ...prev, [key]: !prev[key] }))}
+                      >
+                        {shown ? <EyeOff size={14} /> : <Eye size={14} />}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </form>
+      )}
+      {!readonly && fields.length === 0 && (targetType === 'github' || targetType === 'gmail') && (
+        <div className="accessShortcuts">
+          {targetType === 'github' && !state.settings?.github && (
+            <button
+              type="button"
+              className="outline"
+              disabled={shortcutBusy || state.login?.status === 'waiting'}
+              onClick={triggerGithubConnect}
+            >
+              {shortcutBusy && <LoaderCircle size={13} className="spin" />}
+              {state.login?.status === 'waiting'
+                ? '等待 GitHub 设备授权'
+                : state.login?.status === 'ready'
+                  ? '完成 GitHub 连接'
+                  : '一键连接 GitHub'}
+            </button>
+          )}
+          {targetType === 'github' && !state.settings?.github && state.login?.status === 'waiting' && state.login?.code && (
+            <div className="accessDeviceCode">
+              <span>验证码：<code>{state.login.code}</code></span>
+              <a href="https://github.com/login/device" target="_blank" rel="noreferrer">
+                打开授权页 <ExternalLink size={12} />
+              </a>
+            </div>
+          )}
+          {targetType === 'gmail' && !state.connectors?.gmail?.connected && state.connectors?.gmail?.credentials?.configured && (
+            <button type="button" className="outline" disabled={shortcutBusy} onClick={triggerGmailAuth}>
+              {shortcutBusy && <LoaderCircle size={13} className="spin" />}
+              发起 Gmail OAuth 授权
+            </button>
+          )}
+          <button type="button" className="outline" onClick={() => go('settings/connections')}>
+            前往配置 → 数据连接
+            <ArrowRight size={13} />
+          </button>
+        </div>
+      )}
+      {!readonly && (
+        <div className="accessNote">
+          <ShieldCheck size={13} />
+          <span>凭据仅安全保存在本机 secrets.json，不会写入对话记录或模型上下文。</span>
+        </div>
+      )}
+    </div>
+  )
+}
 function CardProposal({ card, time, setTime, readonly }) {
   const { state } = useApp()
   const a = card.action
   if (!a) return null
+  if (card.type === 'access') return null
   if (card.type === 'app_edit') return <SourceSummary card={card} readonly={readonly} />
-  if (card.type === 'local')
+  if (card.type === 'local' || card.type === 'ext_action') {
+    const entries = a.input && typeof a.input === 'object' ? Object.entries(a.input) : []
     return (
       <div className="proposal">
-        <b>{a.hint}</b>
-        {Object.entries(a.input).map(([name, value]) => (
+        <b>
+          {card.type === 'ext_action'
+            ? [a.module, a.action].filter(Boolean).join(' · ') || '扩展操作'
+            : a.hint}
+        </b>
+        {card.type === 'ext_action' && a.hint && <p>{a.hint}</p>}
+        {entries.map(([name, value]) => (
           <div key={name}>
             {name}　{typeof value === 'string' ? value : JSON.stringify(value)}
           </div>
         ))}
       </div>
     )
+  }
   if (card.type.startsWith('bot_'))
     return (
       <div className="proposal">
@@ -294,6 +499,35 @@ function CardProposal({ card, time, setTime, readonly }) {
       </div>
     )
   }
+  if (card.type === 'gmail') {
+    const opText = { send: '发送邮件', reply: '回复邮件', draft: '保存草稿' }[a.operation] || '发送邮件'
+    return (
+      <div className="proposal">
+        <b>{[opText, a.account].filter(Boolean).join(' · ')}</b>
+        {a.to && <p>收件人 · {a.to}</p>}
+        {a.cc && <p>抄送 · {a.cc}</p>}
+        {a.subject && <p>主题 · {a.subject}</p>}
+        {a.body && <div className="raw">{a.body}</div>}
+      </div>
+    )
+  }
+  if (card.type === 'notion') {
+    const opText =
+      { append: '追加内容', create_page: '新建页面', comment: '发表评论' }[a.operation] || '写入 Notion'
+    const targetId = a.operation === 'create_page' ? a.parentId : a.pageId
+    return (
+      <div className="proposal">
+        <b>{[opText, a.workspaceName].filter(Boolean).join(' · ')}</b>
+        {targetId && (
+          <p>
+            目标{a.operation === 'create_page' && a.parentType === 'database' ? '数据库' : '页面'} · {targetId}
+          </p>
+        )}
+        {a.title && <p>标题 · {a.title}</p>}
+        {a.body && <div className="raw">{a.body}</div>}
+      </div>
+    )
+  }
   if (card.type === 'watch')
     return (
       <div className="proposal">
@@ -334,26 +568,168 @@ function CardProposal({ card, time, setTime, readonly }) {
     )
   }
 }
+function resolveCardLive(card, liveMap) {
+  const fromSse = liveMap?.[card.id]
+  const fromCard = card.live
+  if (fromSse && fromCard) {
+    return (fromSse.updatedAt || 0) >= (fromCard.updatedAt || 0) ? fromSse : fromCard
+  }
+  return fromSse || fromCard || null
+}
+function formatElapsed(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1000))
+  if (totalSec < 60) return `${totalSec}s`
+  const mins = Math.floor(totalSec / 60)
+  const secs = totalSec % 60
+  if (mins < 60) return `${mins}m ${secs}s`
+  const hrs = Math.floor(mins / 60)
+  return `${hrs}h ${mins % 60}m`
+}
+function LiveProgressBlock({ card, live }) {
+  const [now, setNow] = useState(() => Date.now())
+  const [collapsed, setCollapsed] = useState(false)
+  const [showAll, setShowAll] = useState(false)
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [])
+
+  const isQueued = card.state === 'queued'
+  const isSending = card.state === 'sending'
+  const isAsyncCoding = card.type === 'app_edit'
+  const startedAt = live?.startedAt || card.updated || card.created || now
+  const elapsedMs = Math.max(0, now - startedAt)
+  const fallbackLabel = isQueued
+    ? '排队等待助手空闲…'
+    : isSending
+      ? '正在执行外部操作…'
+      : isAsyncCoding
+        ? '正在隔离工作区开发与验证源码…'
+        : card.round
+          ? `正在继续处理（第 ${card.round + 1} 轮）…`
+          : '正在思考…'
+  const activeLabel = live?.label || fallbackLabel
+  const activeDetail = live?.detail && live.detail !== activeLabel ? live.detail : ''
+  const stage = live?.stage || (isQueued ? 'queued' : isAsyncCoding ? 'coding' : 'thinking')
+  const rawSteps = Array.isArray(live?.steps) ? live.steps.filter((s) => s && s.label) : []
+  const hasTrail = rawSteps.length >= 2 || (rawSteps.length === 1 && rawSteps[0].label !== activeLabel)
+  const visibleSteps = showAll ? rawSteps : rawSteps.slice(-4)
+  const hiddenCount = Math.max(0, rawSteps.length - visibleSteps.length)
+
+  return (
+    <div className={'liveProgress ' + (isQueued ? 'queued' : stage)}>
+      <div className="liveProgressHead">
+        <span className={'liveDot ' + (isQueued ? 'queued' : 'active')} aria-hidden="true" />
+        <div className="liveStageText">
+          <strong className="liveLabel">{activeLabel}</strong>
+          {activeDetail && (
+            <span className="liveDetail" title={activeDetail}>
+              {activeDetail}
+            </span>
+          )}
+        </div>
+        <div className="liveHeadEnd">
+          <span className="liveElapsed" aria-label="已用时间">
+            {formatElapsed(elapsedMs)}
+          </span>
+          {hasTrail && (
+            <button
+              type="button"
+              className="liveTrailToggle"
+              aria-expanded={!collapsed}
+              onClick={() => setCollapsed((v) => !v)}
+            >
+              {collapsed ? `步骤 (${rawSteps.length})` : '收起'}
+              {collapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="waitingBar liveBar" aria-hidden="true">
+        <span />
+      </div>
+      {hasTrail && !collapsed && (
+        <div className="liveTrail">
+          {hiddenCount > 0 && (
+            <button type="button" className="liveMoreBtn" onClick={() => setShowAll(true)}>
+              展开更早的 {hiddenCount} 步
+            </button>
+          )}
+          <ol className="liveSteps">
+            {visibleSteps.map((step, idx) => {
+              const isLatest = idx === visibleSteps.length - 1
+              const offsetSec =
+                typeof step.at === 'number' && step.at >= startedAt
+                  ? Math.max(0, Math.round((step.at - startedAt) / 1000))
+                  : null
+              const timeLabel =
+                offsetSec !== null && offsetSec < 3600
+                  ? `+${offsetSec}s`
+                  : typeof step.at === 'number'
+                    ? clock(step.at)
+                    : ''
+              return (
+                <li
+                  key={`${step.at || idx}-${idx}`}
+                  className={'liveStep' + (isLatest ? ' current' : '')}
+                >
+                  <span className="liveStepMark" aria-hidden="true">
+                    {isLatest ? <i /> : <Check size={11} />}
+                  </span>
+                  <span className="liveStepText">
+                    <span>{step.label}</span>
+                    {step.detail && step.detail !== step.label && (
+                      <small className="liveStepDetail" title={step.detail}>
+                        {step.detail}
+                      </small>
+                    )}
+                  </span>
+                  {timeLabel && <time className="liveStepTime">{timeLabel}</time>}
+                </li>
+              )
+            })}
+          </ol>
+          {showAll && rawSteps.length > 4 && (
+            <button type="button" className="liveMoreBtn" onClick={() => setShowAll(false)}>
+              仅看最近 4 步
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
 export function TaskCard({ card, details = false }) {
-  const { act, botMap, go, show, toast, state } = useApp()
+  const { act, botMap, go, show, toast, state, liveMap } = useApp()
   const bot = botMap[card.bot]
   const [reply, setReply] = useState(false)
   const [editedTime, setTime] = useState()
+  const [accessValues, setAccessValues] = useState({})
   const time = editedTime ?? card.action?.time ?? ''
   const [busy, setBusy] = useState(false)
   const [long, setLong] = useState(false)
   const snoozed = card.until > Date.now()
   const waiting = isActive(card)
+  const isAsyncCodingRunning = waiting && (card.type === 'app_edit' || card.asyncCoding)
+  const liveProgress = waiting ? resolveCardLive(card, liveMap) : null
   const closed = card.state === 'done'
   const live = !closed && !waiting
   const normal = ['open', 'suggested'].includes(card.state)
   const manageable = normal && !snoozed
+  const isAccessCard = card.type === 'access'
+  const accessFields = Array.isArray(card.action?.fields) ? card.action.fields : []
+  const accessMissingRequired =
+    isAccessCard &&
+    accessFields.some((f) => f.required !== false && !String(accessValues[f.key] || '').trim())
   const legacyAnswer =
     !card.version && !!card.request && !card.action && ['ask', 'result'].includes(card.type)
   const label = snoozed ? '稍后处理' : status[card.state] || labels[card.type]
   const planned = card.type === 'schedule'
   const actionLabel =
-    planned && !card.starter
+    isAccessCard
+      ? '安全保存并继续'
+      : planned && !card.starter
       ? card.action.id
         ? '更新任务'
         : card.action.background
@@ -361,7 +737,24 @@ export function TaskCard({ card, details = false }) {
           : '加入日历'
       : card.type === 'watch' && card.action?.op === 'stop'
         ? '停止关注'
-        : opNames[card.type] || confirms[card.type]
+        : card.type === 'gmail' && card.action?.operation === 'draft'
+          ? '保存草稿'
+          : opNames[card.type] || confirms[card.type]
+  async function submitAccess() {
+    if (busy || accessMissingRequired) return
+    const payload = {}
+    for (const f of accessFields) {
+      const raw = accessValues[f.key]
+      if (raw !== undefined) payload[f.key] = String(raw).trim()
+    }
+    setBusy(true)
+    const res = await act('grantAccess', { cardId: card.id, values: payload })
+    setBusy(false)
+    if (res) {
+      setAccessValues({})
+      toast('已安全保存，正在继续处理')
+    }
+  }
   async function change(op, extra = {}) {
     if (busy) return
     setBusy(true)
@@ -388,6 +781,8 @@ export function TaskCard({ card, details = false }) {
   const otherBots = state.bots.filter((b) => !b.paused && b.id !== card.bot)
   const canReassign =
     !!card.request &&
+    !card.asyncCoding &&
+    card.type !== 'app_edit' &&
     otherBots.length > 0 &&
     ['queued', 'running', 'open', 'suggested', 'error', 'cancelled'].includes(card.state)
   const bodyText = card.body || ''
@@ -415,20 +810,29 @@ export function TaskCard({ card, details = false }) {
                 : card.result?.startsWith('已取消')
                   ? '已取消'
                   : '已处理'
-              : waiting
-                ? label
-                : card.action
-                  ? opNames[card.type] || (riskyAction(card) ? '待批准' : '待确认')
-                  : card.type === 'ask'
-                    ? '待回复'
-                    : label}
+              : isAsyncCodingRunning
+                ? '源码开发中'
+                : waiting
+                  ? label
+                  : isAccessCard
+                    ? '需要授权'
+                    : card.action
+                      ? opNames[card.type] || (riskyAction(card) ? '待批准' : '待确认')
+                      : card.type === 'ask'
+                        ? '待回复'
+                        : label}
         </b>
+        {isAsyncCodingRunning && <span className="asyncCodingBadge">后台源码开发</span>}
         <button type="button" className="author" onClick={() => go('bot/' + bot.id)}>
           <Avatar bot={bot} size={27} />
           {bot.name}
         </button>
         <span className="sep">·</span>
-        <span className="sub">{card.origin || (card.starter ? '初次设置' : relative(card.created))}</span>
+        <span className="sub">
+          {isAsyncCodingRunning && card.origin === '后台源码开发'
+            ? relative(card.created)
+            : card.origin || (card.starter ? '初次设置' : relative(card.created))}
+        </span>
         {card.group && (
           <span className="sub">
             {card.position} / {card.total}
@@ -450,7 +854,13 @@ export function TaskCard({ card, details = false }) {
             }
           >
             {waiting ? <LoaderCircle className="spin" /> : <i />}
-            {normal && card.action && !snoozed ? (riskyAction(card) ? '待批准' : '待确认') : label}
+            {normal && card.action && !snoozed
+              ? isAccessCard
+                ? '需要授权'
+                : riskyAction(card)
+                  ? '待批准'
+                  : '待确认'
+              : label}
           </span>
           {normal && (
             <Menu label="更多操作" button={<MoreHorizontal />}>
@@ -495,12 +905,18 @@ export function TaskCard({ card, details = false }) {
           {long ? <ChevronUp /> : <ChevronDown />}
         </button>
       )}
-      <CardProposal card={card} time={time} setTime={setTime} readonly={!manageable} />
-      {waiting && (
-        <div className="waitingBar">
-          <span />
-        </div>
+      {isAccessCard ? (
+        <AccessCardForm
+          card={card}
+          values={accessValues}
+          setValues={setAccessValues}
+          readonly={!manageable}
+          onSubmit={submitAccess}
+        />
+      ) : (
+        <CardProposal card={card} time={time} setTime={setTime} readonly={!manageable} />
       )}
+      {waiting && <LiveProgressBlock card={card} live={liveProgress} />}
       {snoozed && (
         <p className="sub">
           将在 {dateText(card.until)} {clock(card.until)} 提醒
@@ -508,7 +924,8 @@ export function TaskCard({ card, details = false }) {
       )}
       {card.after && normal && (
         <p className="sub">
-          {riskyAction(card) ? '批准' : '确认'}后由{botMap[card.after.bot]?.name}继续 · {card.after.task}
+          {isAccessCard ? '授权' : riskyAction(card) ? '批准' : '确认'}后由{botMap[card.after.bot]?.name}继续 ·{' '}
+          {card.after.task}
         </p>
       )}
       {card.result && <div className="result">{card.result}</div>}
@@ -553,7 +970,13 @@ export function TaskCard({ card, details = false }) {
         )}
         {card.url && (
           <a className="link" href={card.url} target="_blank" rel="noreferrer">
-            在 GitHub 查看
+            {card.sourceKind === 'gmail' || card.type === 'gmail'
+              ? '在 Gmail 查看'
+              : card.sourceKind === 'notion' || card.type === 'notion'
+                ? '在 Notion 查看'
+                : card.url.includes('github.com')
+                  ? '在 GitHub 查看'
+                  : '查看原链接'}
             <ExternalLink />
           </a>
         )}
@@ -565,22 +988,30 @@ export function TaskCard({ card, details = false }) {
         )}
         {waiting && (
           <span className="sub">
-            {card.round
-              ? '继续处理 · 第 ' + (card.round + 1) + ' 轮'
-              : card.supplements
-                ? '已收到补充'
-                : card.state === 'queued'
-                  ? '等待助手空闲'
-                  : card.engine === 'antigravity'
-                    ? 'Antigravity'
-                    : card.engine === 'claude'
-                      ? 'Claude Code'
-                      : card.state === 'sending'
-                        ? 'GitHub'
-                        : 'Codex'}
+            {isAsyncCodingRunning
+              ? '独立后台运行 · 对话不阻塞'
+              : card.round
+                ? '继续处理 · 第 ' + (card.round + 1) + ' 轮'
+                : card.supplements
+                  ? '已收到补充'
+                  : card.state === 'queued'
+                    ? '等待助手空闲'
+                    : card.engine === 'antigravity'
+                      ? 'Antigravity'
+                      : card.engine === 'claude'
+                        ? 'Claude Code'
+                        : card.state === 'sending'
+                          ? card.type === 'gmail'
+                            ? 'Gmail'
+                            : card.type === 'notion'
+                              ? 'Notion'
+                              : card.type === 'ext_action'
+                                ? card.action?.module || '扩展操作'
+                                : 'GitHub'
+                          : 'Codex'}
           </span>
         )}
-        {card.state === 'uncertain' && (
+        {card.state === 'uncertain' && card.type === 'github' && card.action?.repo && (
           <a
             className="link"
             href={'https://github.com/' + card.action.repo}
@@ -603,9 +1034,13 @@ export function TaskCard({ card, details = false }) {
           </Menu>
         )}
         {waiting && card.state !== 'sending' && (
-          <button className="outline" onClick={() => change('stop')}>
+          <button
+            className={'outline' + (isAsyncCodingRunning ? ' stopCodingBtn' : '')}
+            disabled={busy}
+            onClick={() => change('stop')}
+          >
             <Square />
-            停止
+            {isAsyncCodingRunning ? '停止开发' : '停止'}
           </button>
         )}
         {(closed || card.applied) && !card.undone && card.target && !card.target.startsWith('page/') && (
@@ -676,19 +1111,32 @@ export function TaskCard({ card, details = false }) {
             {card.action && (
               <>
                 <button className="outline" onClick={() => change('dismiss')}>
-                  {card.starter ? '暂不需要' : riskyAction(card) ? '拒绝' : '取消'}
+                  {card.starter
+                    ? '暂不需要'
+                    : isAccessCard
+                      ? '拒绝 / 取消'
+                      : riskyAction(card)
+                        ? '拒绝'
+                        : '取消'}
                 </button>
                 <button
                   className="primary"
                   disabled={
                     busy ||
                     !!state.cards.find((c) => c.id === card.clarification && isActive(c)) ||
-                    (planned && !time && !!card.action.time)
+                    (planned && !time && !!card.action.time) ||
+                    accessMissingRequired
                   }
                   onClick={() =>
-                    card.type === 'app_edit'
-                      ? show('source', card)
-                      : change(card.type === 'github' ? 'publish' : 'approve')
+                    isAccessCard
+                      ? submitAccess()
+                      : card.type === 'app_edit'
+                        ? show('source', card)
+                        : change(
+                            ['github', 'gmail', 'notion', 'ext_action'].includes(card.type)
+                              ? 'publish'
+                              : 'approve',
+                          )
                   }
                 >
                   {busy && <LoaderCircle className="spin" />}
@@ -935,7 +1383,7 @@ export function Feed({ route, id }) {
           {bot &&
             !history &&
             cards
-              .filter((c) => c.request && !c.origin && isActive(c))
+              .filter((c) => c.request && !c.origin && !c.asyncCoding && isActive(c))
               .slice(-1)
               .map((c) => (
                 <div className="sent" key={c.id}>

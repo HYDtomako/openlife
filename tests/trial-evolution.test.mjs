@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { core, root } from '../lib/deployment.mjs'
-import { supportFiles, validateBackend, rehearse } from '../lib/trial.mjs'
+import { supportFiles, validateBackend, rehearse, rehearsalReadGrants } from '../lib/trial.mjs'
 import { sources } from '../lib/versions.mjs'
 
 test('supportFiles discovers non-core lib modules with no overlap with core', () => {
@@ -66,6 +66,53 @@ test('supportFiles and validateBackend dynamically discover new helpers and reje
 test('validateBackend accepts the real codebase sources', async () => {
   const realSources = sources()
   await validateBackend(realSources)
+})
+
+test('rehearsalReadGrants includes root and site node_modules junctions without duplicates', () => {
+  const base = join(root, '.openlife-trial-demo')
+  const bundled = join(tmpdir(), 'openlife-bundled', 'node_modules')
+  const siteDir = join(tmpdir(), 'openlife-site')
+  const extras = join(siteDir, '.openlife-deps')
+  const grants = rehearsalReadGrants({
+    base,
+    libraries: bundled,
+    realLibraries: bundled,
+    rootDir: root,
+    siteDir,
+    extras,
+  })
+  for (const required of [
+    '--allow-fs-read=' + base,
+    '--allow-fs-read=' + bundled,
+    '--allow-fs-read=' + join(root, 'node_modules'),
+    '--allow-fs-read=' + join(siteDir, 'node_modules'),
+    '--allow-fs-read=' + extras,
+  ]) {
+    assert.ok(grants.includes(required), 'missing grant: ' + required)
+  }
+  assert.equal(new Set(grants).size, grants.length, 'grants must not contain duplicates')
+
+  const outer = mkdtempSync(join(tmpdir(), 'openlife-wt-ancestor-'))
+  try {
+    const outerModules = join(outer, 'node_modules')
+    const ws1 = join(outer, '.openlife-worktrees', 'ws1')
+    mkdirSync(outerModules, { recursive: true })
+    mkdirSync(ws1, { recursive: true })
+    const wsGrants = rehearsalReadGrants({
+      base: join(ws1, '.openlife-trial-1'),
+      libraries: bundled,
+      realLibraries: bundled,
+      rootDir: ws1,
+      siteDir: ws1,
+      extras,
+    })
+    assert.ok(
+      wsGrants.includes('--allow-fs-read=' + outerModules),
+      'worktree rehearsal grants must include ancestor node_modules',
+    )
+  } finally {
+    rmSync(outer, { recursive: true, force: true })
+  }
 })
 
 test('rehearse runs real codebase sources cleanly under --permission', async () => {

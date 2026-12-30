@@ -1,9 +1,24 @@
+import { initExtensionHost, loadExtensionModule } from './host'
 import { reconnect, SourceReview } from './source'
 import { Sidebar, Topbar } from './navigation'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Component, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Search, ChevronRight, ArrowRight } from 'lucide-react'
-import { AppContext, useApp, Avatar, Empty, Actions, Modal, request, isOpen, isActive } from './ui'
+import { Search, ChevronRight, ArrowRight, AlertTriangle, RefreshCw, Wrench, LoaderCircle } from 'lucide-react'
+import {
+  AppContext,
+  useApp,
+  Avatar,
+  Empty,
+  Actions,
+  Modal,
+  request,
+  isOpen,
+  isActive,
+  clock,
+  dateText,
+  relative,
+  token,
+} from './ui'
 import { Feed, Article } from './cards'
 import { JobForm, GoalForm, Goals, formValues } from './pages'
 import { Settings, BotForm } from './settings'
@@ -12,6 +27,167 @@ import './life.css'
 import { Calendar } from './calendar'
 import './calendar.css'
 import './settings.css'
+
+initExtensionHost({
+  useApp,
+  Article,
+  Empty,
+  Avatar,
+  clock,
+  dateText,
+  relative,
+  token,
+})
+
+class ExtensionErrorBoundary extends Component {
+  constructor(props) {
+    super(props)
+    this.state = { error: null }
+  }
+  static getDerivedStateFromError(error) {
+    return { error }
+  }
+  componentDidUpdate(prevProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
+      this.setState({ error: null })
+    }
+  }
+  render() {
+    if (this.state.error) {
+      return this.props.fallback(this.state.error, () => this.setState({ error: null }))
+    }
+    return this.props.children
+  }
+}
+
+function ExtensionErrorPanel({ ext, error, onRetry }) {
+  const { act, go, botMap, defaultBot, toast } = useApp()
+  const [sending, setSending] = useState(false)
+  const title = ext?.title || ext?.id || '自定义扩展'
+  const message = String(error?.message || error || '页面加载或渲染时出现未知错误')
+  const targetBot =
+    ext?.bot && botMap[ext.bot] && !botMap[ext.bot].paused
+      ? ext.bot
+      : botMap.assistant && !botMap.assistant.paused
+        ? 'assistant'
+        : defaultBot
+
+  async function requestFix() {
+    if (sending) return
+    setSending(true)
+    const prompt = [
+      `扩展页面「${title}」（id: ${ext?.id || 'unknown'}）发生错误，请帮忙排查并修复 extensions/${ext?.id || ''}/ 下的代码：`,
+      '',
+      '错误信息：',
+      message.slice(0, 1500),
+    ].join('\n')
+    const res = await act('send', { bot: targetBot, text: prompt })
+    setSending(false)
+    if (res) {
+      toast('已通知助手修复「' + title + '」')
+      go('bot/' + targetBot)
+    }
+  }
+
+  return (
+    <div className="scroll">
+      <section className="extRecovery">
+        <div className="extRecoveryHead">
+          <span className="extRecoveryIcon">
+            <AlertTriangle size={20} />
+          </span>
+          <div>
+            <h2>扩展页面「{title}」暂时无法显示</h2>
+            <p>
+              该扩展的错误已被安全隔离，不会影响 OpenLife 其他功能的正常使用。你可以让助手自动排查并修复此页面。
+            </p>
+          </div>
+        </div>
+        <pre className="extRecoveryError">{message}</pre>
+        <div className="extRecoveryActions">
+          <button type="button" className="primary" disabled={sending} onClick={requestFix}>
+            {sending ? <LoaderCircle size={14} className="spin" /> : <Wrench size={14} />}
+            让助手修复此页面
+          </button>
+          {onRetry && (
+            <button type="button" className="outline" onClick={onRetry}>
+              <RefreshCw size={14} />
+              重试加载
+            </button>
+          )}
+          <button type="button" className="ghost" onClick={() => go('bot/' + defaultBot)}>
+            返回会话
+          </button>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+function ExtensionView({ ext }) {
+  const [loaded, setLoaded] = useState({ key: '', Comp: null, error: null })
+  const [retryTick, setRetryTick] = useState(0)
+  const loadKey = `${ext.id}:${ext.version || ''}:${ext.hasCss ? '1' : '0'}:${retryTick}`
+
+  useEffect(() => {
+    if (ext.loadError) return
+    let active = true
+    loadExtensionModule(ext)
+      .then((Comp) => {
+        if (active) setLoaded({ key: loadKey, Comp, error: null })
+      })
+      .catch((error) => {
+        if (active) setLoaded({ key: loadKey, Comp: null, error })
+      })
+    return () => {
+      active = false
+    }
+  }, [ext.id, ext.version, ext.hasCss, ext.loadError, loadKey])
+
+  if (ext.loadError) {
+    return <ExtensionErrorPanel ext={ext} error={ext.loadError} />
+  }
+
+  if (loaded.key !== loadKey) {
+    return (
+      <div className="empty">
+        <LoaderCircle size={22} className="spin" />
+        <span>正在加载「{ext.title || ext.id}」…</span>
+      </div>
+    )
+  }
+
+  if (loaded.error || !loaded.Comp) {
+    return (
+      <ExtensionErrorPanel
+        ext={ext}
+        error={loaded.error || new Error('未能加载扩展页面组件')}
+        onRetry={() => setRetryTick((n) => n + 1)}
+      />
+    )
+  }
+
+  const Comp = loaded.Comp
+  return (
+    <ExtensionErrorBoundary
+      resetKey={loadKey}
+      fallback={(error, reset) => (
+        <ExtensionErrorPanel
+          ext={ext}
+          error={error}
+          onRetry={() => {
+            reset()
+            setRetryTick((n) => n + 1)
+          }}
+        />
+      )}
+    >
+      <div className="extPageHost" data-ext-id={ext.id}>
+        <Comp ext={ext} />
+      </div>
+    </ExtensionErrorBoundary>
+  )
+}
 
 const modalTitles = {
   rollback: '撤销源码改动',
@@ -189,8 +365,27 @@ function Overlay({ modal, close }) {
     </Modal>
   )
 }
+function mergeLiveRecord(prev, incoming) {
+  if (!incoming || typeof incoming !== 'object') return prev
+  if (prev && (prev.updatedAt || 0) > (incoming.updatedAt || 0)) return prev
+  return incoming
+}
+function isActionableCard(c) {
+  return isOpen(c) || (c.state === 'suggested' && !(c.until > Date.now()))
+}
+function notificationTag(c) {
+  if (c.state === 'error') return '需要处理'
+  if (c.state === 'uncertain') return '待核实'
+  if (c.type === 'app_edit') return '源码改动待审阅'
+  if (c.type === 'access') return '需要授权'
+  if (c.action) return '待确认'
+  if (c.type === 'ask') return '等你回复'
+  if (c.type === 'suggestion') return '新建议'
+  return '处理完成'
+}
 function App() {
   const [state, update] = useState(null)
+  const [liveMap, setLiveMap] = useState({})
   const [path, navigate] = useState(location.hash.slice(2) || 'inbox')
   const [modal, setModal] = useState(null)
   const [notice, tell] = useState('')
@@ -199,6 +394,10 @@ function App() {
   const deploying = useRef(false)
   const runningRequests = useRef(false)
   const pendingCards = useRef(new Set())
+  const notifiedCards = useRef(new Set())
+  const sseConnected = useRef(false)
+  const lastRevision = useRef(null)
+  const stateSyncTimer = useRef(null)
   const sequence = useRef(0),
     last = useRef(0),
     timer = useRef()
@@ -219,10 +418,15 @@ function App() {
     if (window.innerWidth < 840) collapse(true)
   }, [])
   const [focused, focus] = useState(null)
-  function focusCard(card) {
-    go(card.state === 'suggested' ? 'suggestions' : 'bot/' + card.bot)
-    focus({ id: card.id })
-  }
+  const focusCard = useCallback(
+    (card) => {
+      go(card.state === 'suggested' ? 'suggestions' : 'bot/' + card.bot)
+      focus({ id: card.id })
+    },
+    [go],
+  )
+  const focusCardRef = useRef(focusCard)
+  focusCardRef.current = focusCard
   useEffect(() => {
     if (!focused) return
     const el = document.getElementById('card-' + focused.id)
@@ -230,7 +434,7 @@ function App() {
     el?.focus({ preventScroll: true })
   }, [focused])
   const act = useCallback(
-    async (type, data) => {
+    async (type, data, options = {}) => {
       const deploy = ['applySource', 'undoSource'].includes(type)
       if (deploying.current) {
         if (type) toast('正在应用源码改动，请稍等')
@@ -250,25 +454,82 @@ function App() {
         }
         if (serial >= last.current) {
           last.current = serial
-          const cards = (type ? value.state : value).cards
+          const nextState = type ? value.state : value
+          const cards = nextState.cards
+          const prevPending = pendingCards.current
           const saved = cards.find(
             (c) =>
-              pendingCards.current.has(c.id) &&
+              prevPending.has(c.id) &&
               c.trigger === 'owner' &&
               c.applied &&
               c.state === 'done' &&
               c.type === 'result',
           )
           if (saved) toast(saved.result + ' · ' + saved.title.slice(0, 35))
-          pendingCards.current = new Set(cards.filter(isActive).map((c) => c.id))
-          runningRequests.current = pendingCards.current.size > 0
-          update(type ? value.state : value)
+          const finishedAsyncEdit = cards.find(
+            (c) => prevPending.has(c.id) && c.type === 'app_edit' && c.state === 'open',
+          )
+          if (finishedAsyncEdit && (typeof document === 'undefined' || !document.hidden)) {
+            toast('后台源码开发完成，可审阅改动 · ' + (finishedAsyncEdit.title || '').slice(0, 32))
+          }
+          if (
+            typeof document !== 'undefined' &&
+            document.hidden &&
+            typeof Notification !== 'undefined' &&
+            Notification.permission === 'granted' &&
+            nextState.settings?.notify !== false &&
+            prevPending.size > 0
+          ) {
+            const botsById = Object.fromEntries((nextState.bots || []).map((b) => [b.id, b]))
+            for (const c of cards) {
+              if (!prevPending.has(c.id) || !isActionableCard(c) || notifiedCards.current.has(c.id)) continue
+              notifiedCards.current.add(c.id)
+              try {
+                const botName = botsById[c.bot]?.name || 'OpenLife'
+                const notif = new Notification(`${botName} · ${notificationTag(c)}`, {
+                  body: c.title || '有新的事项轮到你处理',
+                  tag: 'openlife-card-' + c.id,
+                  icon: '/mark.svg',
+                })
+                notif.onclick = () => {
+                  try {
+                    window.focus()
+                    focusCardRef.current?.(c)
+                    notif.close()
+                  } catch {}
+                }
+              } catch {}
+            }
+          }
+          const activeIds = new Set(cards.filter(isActive).map((c) => c.id))
+          pendingCards.current = activeIds
+          runningRequests.current = activeIds.size > 0
+          setLiveMap((prev) => {
+            let changed = false
+            const next = {}
+            for (const c of cards) {
+              if (!activeIds.has(c.id)) continue
+              const merged = mergeLiveRecord(prev[c.id], c.live)
+              if (merged) {
+                next[c.id] = merged
+                if (merged !== prev[c.id]) changed = true
+              }
+            }
+            if (!changed && Object.keys(prev).length !== Object.keys(next).length) changed = true
+            return changed ? next : prev
+          })
+          update(nextState)
           connect(true)
+        }
+        if (value.warning) {
+          if (typeof options?.onWarning === 'function') options.onWarning(value.warning)
+          else toast(value.warning)
         }
         return value.result
       } catch (err) {
-        if (type) toast(err.message)
-        else connect(false)
+        if (typeof options?.onError === 'function') options.onError(err)
+        if (type && !options?.silent) toast(err.message)
+        else if (!type) connect(false)
       } finally {
         if (deploy) deploying.current = false
       }
@@ -282,9 +543,81 @@ function App() {
       sessionStorage.removeItem('openlife-update')
     }
     act()
+    const scheduleRefresh = () => {
+      if (stateSyncTimer.current) return
+      stateSyncTimer.current = setTimeout(() => {
+        stateSyncTimer.current = null
+        act()
+      }, 60)
+    }
+    let es = null
+    if (token && token !== 'preview' && typeof EventSource !== 'undefined') {
+      try {
+        es = new EventSource('/api/events?token=' + encodeURIComponent(token))
+        es.addEventListener('ready', (event) => {
+          sseConnected.current = true
+          connect(true)
+          try {
+            const payload = JSON.parse(event.data || '{}')
+            if (payload.live && typeof payload.live === 'object') {
+              setLiveMap((prev) => {
+                let changed = false
+                const next = { ...prev }
+                for (const [cardId, live] of Object.entries(payload.live)) {
+                  const merged = mergeLiveRecord(prev[cardId], live)
+                  if (merged && merged !== prev[cardId]) {
+                    next[cardId] = merged
+                    changed = true
+                  }
+                }
+                return changed ? next : prev
+              })
+            }
+            if (typeof payload.revision === 'number') {
+              if (lastRevision.current !== null && payload.revision !== lastRevision.current) {
+                scheduleRefresh()
+              }
+              lastRevision.current = payload.revision
+            }
+          } catch {}
+        })
+        es.addEventListener('progress', (event) => {
+          sseConnected.current = true
+          try {
+            const payload = JSON.parse(event.data || '{}')
+            if (payload.cardId && payload.live && typeof payload.live === 'object') {
+              pendingCards.current.add(payload.cardId)
+              setLiveMap((prev) => {
+                const merged = mergeLiveRecord(prev[payload.cardId], payload.live)
+                if (!merged || merged === prev[payload.cardId]) return prev
+                return { ...prev, [payload.cardId]: merged }
+              })
+            }
+          } catch {}
+        })
+        es.addEventListener('state', (event) => {
+          sseConnected.current = true
+          try {
+            const payload = JSON.parse(event.data || '{}')
+            if (typeof payload.revision === 'number') lastRevision.current = payload.revision
+          } catch {}
+          scheduleRefresh()
+        })
+        es.onerror = () => {
+          sseConnected.current = false
+        }
+      } catch {
+        sseConnected.current = false
+      }
+    }
     let count = 0
     const refresh = setInterval(() => {
-      if (runningRequests.current || ++count >= 4) {
+      if (sseConnected.current) {
+        if (++count >= 24) {
+          count = 0
+          act()
+        }
+      } else if (runningRequests.current || ++count >= 4) {
         count = 0
         act()
       }
@@ -304,10 +637,13 @@ function App() {
     window.addEventListener('keydown', keys)
     return () => {
       clearInterval(refresh)
+      clearTimeout(stateSyncTimer.current)
+      sseConnected.current = false
+      es?.close()
       window.removeEventListener('hashchange', hash)
       window.removeEventListener('keydown', keys)
     }
-  }, [])
+  }, [act, show, toast])
   if (!state)
     return (
       <div className="empty">
@@ -332,6 +668,13 @@ function App() {
   const session = route === 'inbox' || route === 'bot'
   const active = route === 'bot' ? botMap[id]?.id || defaultBot : defaultBot
   const feed = ['history', 'later', 'suggestions'].includes(route) || session
+  const extensions = state.extensions || []
+  const matchedExt =
+    (route === 'ext' && id && extensions.find((e) => e.id === id)) ||
+    extensions.find((e) => {
+      const r = typeof e.route === 'string' ? e.route.replace(/^\/+/, '') : ''
+      return r && (path === r || route === r)
+    })
   const view =
     route === 'calendar' ? (
       <Calendar day={id} />
@@ -342,16 +685,29 @@ function App() {
         id={session ? active : id}
       />
     ) : route === 'settings' ? (
-      <Settings />
+      <Settings initialSection={id} />
+    ) : route === 'goals' ? (
+      <div className="scroll">
+        <Goals />
+      </div>
+    ) : matchedExt ? (
+      matchedExt.hasPage || matchedExt.loadError ? (
+        <ExtensionView key={matchedExt.id} ext={matchedExt} />
+      ) : (
+        <div className="scroll">
+          <Empty>该扩展暂未提供独立页面</Empty>
+        </div>
+      )
     ) : (
       <div className="scroll">
-        {route === 'goals' ? <Goals /> : <Empty>页面不存在</Empty>}
+        <Empty>页面不存在</Empty>
       </div>
     )
   return (
     <AppContext.Provider
       value={{
         state,
+        liveMap,
         botMap,
         defaultBot,
         go,
