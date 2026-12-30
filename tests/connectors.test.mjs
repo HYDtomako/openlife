@@ -546,4 +546,19 @@ test('7. prepareCodexHome strips external mcp_servers tables and forces apps = f
   assert.ok(cfg.includes('other_flag = true'))
   assert.ok(cfg.includes('[model_providers.myapi]'))
 
+  // Hybrid mode (inheritEngineTools: true) preserves external mcp_servers and apps while still stripping notify hook
+  const dstHybrid = join(tempData, 'codex-dst-hybrid')
+  prepareCodexHome({ sourceHome: src, targetHome: dstHybrid, inheritEngineTools: true })
+  const hybridCfg = readFileSync(join(dstHybrid, 'config.toml'), 'utf8')
+  assert.ok(!hybridCfg.includes('notify ='))
+  assert.ok(hybridCfg.includes('[mcp_servers.notion]'))
+  assert.ok(hybridCfg.includes('apps = true'))
+  assert.ok(hybridCfg.includes('[model_providers.myapi]'))
+
+  // settings.inheritEngineTools defaults to true and persists false/true cleanly
+  assert.equal(get('settings', 'main').inheritEngineTools ?? true, true)
+  const off = manage('settings', { inheritEngineTools: false })
+  assert.equal(off.inheritEngineTools, false)
+  const on = manage('settings', { inheritEngineTools: true })
+  assert.equal(on.inheritEngineTools, true)
 })

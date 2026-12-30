@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -18,6 +18,7 @@ import {
   Pencil,
   PlayCircle,
   Plus,
+  Puzzle,
   RefreshCw,
   RotateCcw,
   ScrollText,
@@ -280,6 +281,7 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
   const [role, setRole] = useState(bot?.role || '')
   const [engine, setEngine] = useState(defaultEngine)
   const [model, setModel] = useState(bot?.model || '')
+  const [effort, setEffort] = useState(bot?.effort || '')
   const [github, setGithub] = useState(!!bot?.github)
   const [gmail, setGmail] = useState(!!bot?.gmail)
   const [notion, setNotion] = useState(!!bot?.notion)
@@ -296,6 +298,7 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
       role !== (bot.role || '') ||
       engine !== (bot.engine || 'codex') ||
       model !== (bot.model || '') ||
+      effort !== (bot.effort || '') ||
       github !== !!bot.github ||
       gmail !== !!bot.gmail ||
       notion !== !!bot.notion ||
@@ -306,6 +309,7 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
     if (nextEngine === engine) return
     setEngine(nextEngine)
     setModel(!creating && bot?.engine === nextEngine ? bot.model || '' : '')
+    setEffort(!creating && bot?.engine === nextEngine ? bot.effort || '' : '')
   }
 
   async function save(e) {
@@ -319,6 +323,7 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
       role: role.trim(),
       engine,
       model: model.trim(),
+      effort,
       github,
       gmail,
       notion,
@@ -471,6 +476,34 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
             />
           </div>
 
+          {engine === 'codex' && (
+            <div className="sRow">
+              <div className="sRowMain">
+                <div className="sRowTitle">思考强度</div>
+                <div className="sRowDesc">日常助理选轻量更快，写代码和复杂任务选均衡或深度</div>
+              </div>
+              <div className="sSegment" role="radiogroup" aria-label="思考强度">
+                {[
+                  { value: '', label: '默认' },
+                  { value: 'low', label: '轻量' },
+                  { value: 'medium', label: '均衡' },
+                  { value: 'high', label: '深度' },
+                ].map((opt) => (
+                  <button
+                    key={opt.value || 'default'}
+                    type="button"
+                    role="radio"
+                    aria-checked={effort === opt.value}
+                    className={effort === opt.value ? 'on' : ''}
+                    onClick={() => setEffort(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {!installed[engine] && (
             <div className="sWarnBanner">
               本机尚未检测到 {ENGINE_LABELS[engine]} CLI，安装并登录后在「本机与恢复」点击重新检测引擎即可连通。
@@ -621,6 +654,7 @@ function GeneralPane() {
   const quietStart = Number.isInteger(state.settings.quietStart) ? state.settings.quietStart : 2
   const quietEnd = Number.isInteger(state.settings.quietEnd) ? state.settings.quietEnd : 8
   const allowSelfEdit = state.settings?.allowSelfEdit !== false
+  const inheritEngineTools = state.settings?.inheritEngineTools !== false
 
   async function saveSettings(key, patch, message) {
     setToggling(key)
@@ -631,6 +665,7 @@ function GeneralPane() {
       quietStart,
       quietEnd,
       allowSelfEdit,
+      inheritEngineTools,
       ...patch,
     })
     setToggling('')
@@ -1138,7 +1173,7 @@ function statusPill(info, labelConnected) {
 }
 
 function ConnectionsPane() {
-  const { state, act, toast } = useApp()
+  const { state, act, toast, go, botMap } = useApp()
   const [ghBusy, setGhBusy] = useState(false)
   const [watchBusy, setWatchBusy] = useState('')
   const [gmailBusy, setGmailBusy] = useState(false)
@@ -1150,6 +1185,10 @@ function ConnectionsPane() {
   const [gmailQueryDraft, setGmailQueryDraft] = useState(null)
   const [notionBusy, setNotionBusy] = useState(false)
   const [notionToken, setNotionToken] = useState('')
+  const [extBusy, setExtBusy] = useState('')
+  const [inheritBusy, setInheritBusy] = useState(false)
+  const extensions = state.extensions || []
+  const inheritEngineTools = state.settings?.inheritEngineTools !== false
 
   const { github, lastSync, syncError } = state.settings
   const { login } = state
@@ -1243,12 +1282,27 @@ function ConnectionsPane() {
     if (res) toast('Notion 同步完成，更新 ' + res.count + ' 项内容')
   }
 
+  async function syncExtensionNow(ext) {
+    if (extBusy) return
+    setExtBusy(ext.id)
+    const res = await act('extSync', { id: ext.id })
+    setExtBusy('')
+    if (res) {
+      const count = typeof res.count === 'number' ? res.count : null
+      toast(
+        (ext.title || ext.id) +
+          ' 同步完成' +
+          (count !== null ? `，更新 ${count} 项内容` : ''),
+      )
+    }
+  }
+
   return (
     <div className="settingsPane">
       <div className="settingsPaneHead">
         <div>
           <h1>数据连接</h1>
-          <p className="settingsPaneSub">所有外部数据连接均由 OpenLife 独立管理，统一跨 Codex、Claude Code 与 Antigravity 生效，外发写入均需审批。</p>
+          <p className="settingsPaneSub">GitHub、Notion 与自定义扩展由 OpenLife 独立管理；Gmail 等需要复杂 OAuth 的服务可直接复用你已登录的 Codex / AGY / Claude 连接。</p>
         </div>
       </div>
 
@@ -1390,12 +1444,20 @@ function ConnectionsPane() {
             <div className="sRowMain">
               <div className="sRowTitle">
                 Gmail
-                {statusPill(gmInfo, gmInfo.email || '已连接')}
+                {gmInfo.connected ? (
+                  statusPill(gmInfo, gmInfo.email || '已连接')
+                ) : inheritEngineTools ? (
+                  <span className="sPill info">复用引擎已连</span>
+                ) : (
+                  statusPill(gmInfo, '已连接')
+                )}
               </div>
               <div className="sRowDesc">
                 {gmInfo.connected
                   ? '每 10 分钟扫描重要新邮件；发送、回复与草稿均需审批'
-                  : '使用自建 Google Cloud 桌面端 OAuth 凭据直连 Gmail API'}
+                  : inheritEngineTools
+                    ? '可直接使用你在 Codex / AGY / Claude 中已登录的 Gmail，免配 Google Cloud'
+                    : '使用自建 Google Cloud 桌面端 OAuth 凭据直连 Gmail API'}
               </div>
               {gmInfo.connected && <SyncHealthLine info={gmInfo} />}
             </div>
@@ -1433,67 +1495,71 @@ function ConnectionsPane() {
 
           {!gmInfo.connected && (!gmInfo.credentials?.configured || gmailCredEdit) && (
             <div className="sSubBlock">
-              <details className="sConnGuide" open={!gmInfo.credentials?.configured}>
-                <summary>如何获取 Google Cloud 桌面端 OAuth 凭据？</summary>
+              <details className="sConnGuide" open={!inheritEngineTools && !gmInfo.credentials?.configured ? true : gmailCredEdit ? true : undefined}>
+                <summary>
+                  {inheritEngineTools
+                    ? '高级：改为 OpenLife 独立直连（需自建 Google Cloud OAuth）'
+                    : '如何获取 Google Cloud 桌面端 OAuth 凭据？'}
+                </summary>
                 <ol>
                   <li>打开 Google Cloud Console，启用 <strong>Gmail API</strong>。</li>
                   <li>配置 OAuth 同意屏幕（选择 External / 测试用户添加自己的 Gmail）。</li>
                   <li>在「凭据」中创建 <strong>OAuth 客户端 ID → 桌面应用</strong>，下载 JSON 或复制 Client ID / Secret。</li>
                 </ol>
-              </details>
-              <div className="sConnForm">
-                <textarea
-                  className="sTextarea"
-                  rows={2}
-                  placeholder="可直接粘贴下载的 OAuth 桌面端 JSON 内容…"
-                  value={gmailRawJson}
-                  onChange={(e) => setGmailRawJson(e.target.value)}
-                />
-                <div className="sConnRow">
-                  <input
-                    className="sInput"
-                    placeholder="或手动填写 Client ID"
-                    value={gmailClientId}
-                    onChange={(e) => setGmailClientId(e.target.value)}
+                <div className="sConnForm" style={{ marginTop: 10 }}>
+                  <textarea
+                    className="sTextarea"
+                    rows={2}
+                    placeholder="可直接粘贴下载的 OAuth 桌面端 JSON 内容…"
+                    value={gmailRawJson}
+                    onChange={(e) => setGmailRawJson(e.target.value)}
                   />
-                  <input
-                    className="sInput"
-                    type="password"
-                    placeholder="Client Secret"
-                    value={gmailClientSecret}
-                    onChange={(e) => setGmailClientSecret(e.target.value)}
-                  />
-                </div>
-                <div className="sRowEnd" style={{ justifyContent: 'flex-end' }}>
-                  {gmailCredEdit && (
-                    <button type="button" className="sBtn subtle" onClick={() => setGmailCredEdit(false)}>
-                      取消
-                    </button>
-                  )}
-                  {gmInfo.credentials?.configured && (
+                  <div className="sConnRow">
+                    <input
+                      className="sInput"
+                      placeholder="或手动填写 Client ID"
+                      value={gmailClientId}
+                      onChange={(e) => setGmailClientId(e.target.value)}
+                    />
+                    <input
+                      className="sInput"
+                      type="password"
+                      placeholder="Client Secret"
+                      value={gmailClientSecret}
+                      onChange={(e) => setGmailClientSecret(e.target.value)}
+                    />
+                  </div>
+                  <div className="sRowEnd" style={{ justifyContent: 'flex-end' }}>
+                    {gmailCredEdit && (
+                      <button type="button" className="sBtn subtle" onClick={() => setGmailCredEdit(false)}>
+                        取消
+                      </button>
+                    )}
+                    {gmInfo.credentials?.configured && (
+                      <button
+                        type="button"
+                        className="sBtn danger"
+                        onClick={async () => {
+                          if (await act('gmailClearCredentials', {})) {
+                            setGmailCredEdit(false)
+                            toast('已清除 Gmail OAuth 凭据')
+                          }
+                        }}
+                      >
+                        清除凭据
+                      </button>
+                    )}
                     <button
                       type="button"
-                      className="sBtn danger"
-                      onClick={async () => {
-                        if (await act('gmailClearCredentials', {})) {
-                          setGmailCredEdit(false)
-                          toast('已清除 Gmail OAuth 凭据')
-                        }
-                      }}
+                      className="sBtn primary"
+                      disabled={gmailBusy || (!gmailRawJson.trim() && (!gmailClientId.trim() || !gmailClientSecret.trim()))}
+                      onClick={saveGmailCredentials}
                     >
-                      清除凭据
+                      保存凭据
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    className="sBtn primary"
-                    disabled={gmailBusy || (!gmailRawJson.trim() && (!gmailClientId.trim() || !gmailClientSecret.trim()))}
-                    onClick={saveGmailCredentials}
-                  >
-                    保存凭据
-                  </button>
+                  </div>
                 </div>
-              </div>
+              </details>
             </div>
           )}
 
@@ -1645,10 +1711,96 @@ function ConnectionsPane() {
         </div>
       </div>
 
+      {extensions.length > 0 && (
+        <div className="sGroup">
+          <div className="sGroupBar">
+            <span className="sGroupTitle">自定义扩展数据源</span>
+            <span className="sGroupHint">{extensions.length} 个已安装扩展 · 凭据独立隔离</span>
+          </div>
+          <div className="sCard">
+            {extensions.map((ext) => {
+              const secrets = Array.isArray(ext.secrets) ? ext.secrets : []
+              const configuredCount = secrets.filter((s) => s.configured).length
+              const missingSecrets = secrets.length > 0 && configuredCount < secrets.length
+              const syncInfo = ext.sync || null
+              const ownerName = botMap?.[ext.bot]?.name || ext.bot || ''
+              const pageTarget =
+                typeof ext.route === 'string' && ext.route.trim()
+                  ? ext.route.replace(/^\/+/, '')
+                  : 'ext/' + ext.id
+              const pill = ext.loadError ? (
+                <span className="sPill danger">加载异常</span>
+              ) : ext.hasSync && syncInfo?.status === 'failing' ? (
+                <span className="sPill danger">同步异常</span>
+              ) : missingSecrets ? (
+                <span className="sPill warn">待配置凭据</span>
+              ) : ext.hasSync && syncInfo ? (
+                <span className="sPill ok">同步正常</span>
+              ) : (
+                <span className="sPill ok">已启用</span>
+              )
+              const descParts = [
+                ownerName ? '负责助手 · ' + ownerName : '',
+                ext.hasSync
+                  ? ext.syncIntervalMinutes
+                    ? `每 ${ext.syncIntervalMinutes} 分钟自动同步`
+                    : '支持后台同步'
+                  : '',
+                ext.hasPage ? '含独立页面' : '',
+              ].filter(Boolean)
+              return (
+                <div key={ext.id} className="sExtBlock">
+                  <div className="sRow">
+                    <span className={'sIconBox ' + (ext.loadError ? '' : 'blue')}>
+                      <Puzzle size={17} />
+                    </span>
+                    <div className="sRowMain">
+                      <div className="sRowTitle">
+                        {ext.title || ext.id}
+                        {pill}
+                        {secrets.length > 0 && (
+                          <span className="sMetaTag">
+                            凭据 {configuredCount}/{secrets.length}
+                          </span>
+                        )}
+                      </div>
+                      <div className="sRowDesc">{descParts.join(' · ') || ext.id}</div>
+                      {ext.hasSync && syncInfo && <SyncHealthLine info={syncInfo} />}
+                    </div>
+                    <div className="sRowEnd">
+                      {ext.hasSync && (
+                        <button
+                          type="button"
+                          className="sBtn"
+                          disabled={extBusy === ext.id || !!ext.loadError}
+                          onClick={() => syncExtensionNow(ext)}
+                        >
+                          <RefreshCw size={13} className={extBusy === ext.id ? 'spin' : ''} />
+                          同步
+                        </button>
+                      )}
+                      {ext.hasPage && (
+                        <button type="button" className="sBtn subtle" onClick={() => go(pageTarget)}>
+                          打开页面
+                          <ArrowUpRight size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {(ext.loadError || syncInfo?.error) && (
+                    <div className="sWarnBanner">{ext.loadError || syncInfo.error}</div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="sGroup">
         <div className="sGroupBar">
           <span className="sGroupTitle">数据连接边界</span>
-          <span className="sGroupHint">OpenLife 独占管理</span>
+          <span className="sGroupHint">{inheritEngineTools ? '混合模式' : '严格隔离'}</span>
         </div>
         <div className="sCard">
           <div className="sRow">
@@ -1656,12 +1808,26 @@ function ConnectionsPane() {
               <ShieldCheck size={18} />
             </span>
             <div className="sRowMain">
-              <div className="sRowTitle">纯净引擎隔离 · 统一审批门禁</div>
+              <div className="sRowTitle">允许复用引擎已连外部工具（推荐）</div>
               <div className="sRowDesc">
-                Codex、Claude Code 仅作为推理与编码引擎运行，外部 Apps / MCP 已隔离。所有 GitHub、Gmail、Notion 读写均通过 OpenLife 独占管理并经审批门禁执行。
+                {inheritEngineTools
+                  ? '助手可直接复用你在 Codex / AGY / Claude 中已登录的 Gmail 等外部连接（免配 Google Cloud），外发前会先向你确认。'
+                  : '已隔离外部 Apps / MCP，仅允许通过 OpenLife 独立管理的数据连接访问外部服务。'}
               </div>
             </div>
-            <span className="sPill ok">已隔离</span>
+            <Switch
+              checked={inheritEngineTools}
+              disabled={inheritBusy}
+              onChange={async (next) => {
+                setInheritBusy(true)
+                const ok = await act('settings', { inheritEngineTools: next })
+                setInheritBusy(false)
+                if (ok) {
+                  toast(next ? '已开启复用引擎外部工具（新对话生效）' : '已切换为严格隔离模式（新对话生效）')
+                }
+              }}
+              label="允许复用引擎已连外部工具"
+            />
           </div>
         </div>
       </div>
@@ -1823,10 +1989,21 @@ function SystemPane() {
   )
 }
 
-export function Settings() {
+const VALID_SETTINGS_SECTIONS = ['general', 'assistants', 'usage', 'connections', 'system']
+
+export function Settings({ initialSection } = {}) {
   const { state, go } = useApp()
-  const [section, setSection] = useState('general')
+  const [section, setSection] = useState(() =>
+    VALID_SETTINGS_SECTIONS.includes(initialSection) ? initialSection : 'general',
+  )
   const [selectedBotId, setSelectedBotId] = useState(null)
+
+  useEffect(() => {
+    if (VALID_SETTINGS_SECTIONS.includes(initialSection)) {
+      setSection(initialSection)
+      if (initialSection !== 'assistants') setSelectedBotId(null)
+    }
+  }, [initialSection])
 
   const activeBotCount = state.bots.filter((b) => !b.paused).length
   const activeGoalCount = state.goals.filter((g) => !g.done).length

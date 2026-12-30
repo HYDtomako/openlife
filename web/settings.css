@@ -179,7 +179,8 @@
 .sRow + .sField::before,
 .sRow + .sSubBlock::before,
 .sSubBlock + .sRow::before,
-.sField + .sField::before {
+.sField + .sField::before,
+.sExtBlock + .sExtBlock::before {
   content: '';
   position: absolute;
   top: 0;
@@ -187,6 +188,10 @@
   right: 0;
   height: 1px;
   background: rgba(24, 30, 42, 0.065);
+}
+
+.sExtBlock {
+  position: relative;
 }
 
 button.sRow {

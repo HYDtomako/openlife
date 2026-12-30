@@ -15,12 +15,22 @@ import {
 } from './lib/checkins.mjs'
 import {
   applyExtension,
+  applyExtensionAsync,
   loadFeatures,
   featureAction,
   featureState,
   featureCatalog,
   verifyFeatures,
 } from './lib/features.mjs'
+import {
+  extensionSnapshot,
+  extensionAsset,
+  syncExtension,
+  syncDueExtensions,
+  grantExtensionSecrets,
+  setExtensionPin,
+} from './lib/extensions.mjs'
+import { redactSecrets } from './lib/secrets.mjs'
 import { preview, approveChange, undoChange, site, actionFiles } from './lib/evolution.mjs'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
@@ -98,6 +108,7 @@ function snapshot() {
   data.watches = all('watches').filter((w) => w.account === settings().github)
   data.features = featureState()
   data.featureMeta = featureCatalog()
+  data.extensions = extensionSnapshot()
   data.memory = memorySnapshot()
   data.release = all('releases').at(-1)?.title
   data.cards = data.cards.map(({ files, photo, ...c }) => ({
@@ -290,7 +301,7 @@ function changeCard({ id, op, text, outcome, time, until, files, photo, bot }) {
     if (c.type === 'suggestion' || c.type === 'ask') forgetFollowup(c)
     return finish(c.action ? '已拒绝' : c.type === 'suggestion' ? '已谢绝' : '已处理')
   }
-  if (op === 'approve' && c.action && !['github', 'gmail', 'notion', 'app_edit'].includes(c.type)) {
+  if (op === 'approve' && c.action && !['github', 'gmail', 'notion', 'app_edit', 'ext_action', 'access'].includes(c.type)) {
     const result = c.type === 'local' ? applyExtension(c.bot, c.action) : applyLocal(c, { time })
     if (c.after) {
       const next = c.after
@@ -333,12 +344,22 @@ async function publishCard(id) {
         c.action?.workspace === settings().notion?.botId && requireItem('bots', c.bot).notion,
         '请检查 Notion 连接和助手权限',
       )
+    } else if (c.type === 'ext_action') {
+      check(c.action?.module && c.action?.action, '扩展操作参数无效')
+      requireItem('bots', c.bot)
     } else {
       throw new Error('该卡片不支持外部发布')
     }
     return put('cards', { ...c, state: 'sending' })
   })
-  const serviceName = card.type === 'gmail' ? 'Gmail' : card.type === 'notion' ? 'Notion' : 'GitHub'
+  const serviceName =
+    card.type === 'gmail'
+      ? 'Gmail'
+      : card.type === 'notion'
+        ? 'Notion'
+        : card.type === 'ext_action'
+          ? '扩展服务'
+          : 'GitHub'
   try {
     let url = ''
     let result = '已发布'
@@ -348,18 +369,101 @@ async function publishCard(id) {
     } else if (card.type === 'gmail') {
       url = await gmail.publish(card.action)
       result = card.action.operation === 'draft' ? '已保存草稿' : '已发送'
-    } else {
+    } else if (card.type === 'notion') {
       url = await notion.publish(card.action)
       result = '已写入 Notion'
+    } else {
+      const extResult = await applyExtensionAsync(card.bot, card.action)
+      url = extResult?.url || ''
+      result = extResult?.result || '已完成'
     }
     return put('cards', { ...card, state: 'done', applied: true, url, result })
   } catch (error) {
     return put('cards', {
       ...card,
       state: 'uncertain',
-      result: `无法确认发布结果，请在 ${serviceName} 核实。` + error.message,
+      result: `无法确认发布结果，请在 ${serviceName} 核实。` + redactSecrets(error?.message || ''),
     })
   }
+}
+
+async function grantAccessCard({ cardId, values = {} } = {}) {
+  const c = requireItem('cards', cardId)
+  check(c.state === 'open' && c.type === 'access' && c.action, '这张授权卡片已处理或无效')
+  const targetType = c.action.targetType
+  const vals = values && typeof values === 'object' && !Array.isArray(values) ? values : {}
+
+  if (targetType === 'extension') {
+    grantExtensionSecrets(c.action.targetId, vals)
+  } else if (targetType === 'notion') {
+    const token = typeof vals.token === 'string' ? vals.token : ''
+    const info = await notion.connect(token)
+    transaction(() => {
+      put('settings', {
+        ...settings(),
+        notion: {
+          ...info,
+          watch: true,
+          connectedAt: Date.now(),
+          lastSync: null,
+          syncError: '',
+        },
+      })
+      resetSyncHealth('notion')
+    })
+  } else if (targetType === 'gmail') {
+    if (vals.rawJson || vals.clientId || vals.clientSecret) {
+      gmail.saveCredentials({
+        clientId: vals.clientId,
+        clientSecret: vals.clientSecret,
+        rawJson: vals.rawJson,
+      })
+    } else {
+      check(
+        settings().gmail?.email || gmail.credentialsSummary().configured,
+        '请先填写 Google OAuth 凭据或完成 Gmail 授权',
+      )
+    }
+  } else if (targetType === 'github') {
+    check(installed.gh, '请先安装 GitHub CLI')
+    const account = await github.identity()
+    put('settings', { ...settings(), github: account, lastSync: null, syncError: '' })
+  } else {
+    throw new Error('不支持的授权目标类型')
+  }
+
+  return transaction(() => {
+    const fresh = requireItem('cards', cardId)
+    check(fresh.state === 'open' && fresh.type === 'access', '这张授权卡片已处理')
+    let childId
+    if (fresh.after) {
+      const next = fresh.after
+      const route = Array.isArray(fresh.route) ? fresh.route : [fresh.bot]
+      check(
+        next.self ? next.bot === fresh.bot : !route.includes(next.bot) && route.length < 3,
+        '无法继续转交',
+      )
+      const child = enqueue({
+        bot: next.bot,
+        request: next.task,
+        trigger: 'handoff',
+        delegated: true,
+        parent: fresh.id,
+        route: next.self ? route.slice(0, -1) : route,
+        origin: '授权完成，继续执行',
+      })
+      childId = child.id
+    }
+    const doneCard = put('cards', {
+      ...fresh,
+      state: 'done',
+      applied: true,
+      pinned: false,
+      result: '已安全保存凭据',
+      ...(childId ? { child: childId } : {}),
+    })
+    return { card: doneCard, ...(childId ? { child: childId } : {}) }
+  })
 }
 
 let polling = false
@@ -693,6 +797,9 @@ async function act({ type, data = {} }) {
     put('settings', { ...cur, notion: nextNotion })
     return { notion: nextNotion }
   }
+  if (type === 'extSync') return syncExtension(data.id)
+  if (type === 'extPin') return setExtensionPin(data.id, !!data.pin)
+  if (type === 'grantAccess') return grantAccessCard(data)
   if (type === 'applySource') return approveChange(data.id, data.key)
   if (type === 'undoSource') return undoChange()
   if (type === 'sync') return syncGithub()
@@ -746,8 +853,12 @@ async function act({ type, data = {} }) {
         jobId: job.id,
       })
     }
+    const prevInherit = type === 'settings' ? settings()?.inheritEngineTools !== false : null
     const result = manage(type, data)
     check(result, '操作不可用')
+    if (type === 'settings' && (settings()?.inheritEngineTools !== false) !== prevInherit) {
+      closeConversations()
+    }
     return result
   })
 }
@@ -793,6 +904,16 @@ const server = createServer(async (req, res) => {
       const bytes = await readFile(join(site, path))
       res.writeHead(200, { ...basicHeaders, 'Content-Type': mime })
       return res.end(req.url === '/' ? bytes.toString().replace('CSRF_TOKEN', token) : bytes)
+    }
+    if (req.method === 'GET' && req.url.startsWith('/ext/')) {
+      const match = req.url.match(/^\/ext\/([a-z][a-z0-9_-]{0,40})\/page\.(js|css)(?:\?[^#]*)?$/)
+      const asset = match ? extensionAsset(match[1], match[2]) : null
+      if (!asset) {
+        res.writeHead(404, { ...basicHeaders, 'Content-Type': 'text/plain; charset=utf-8' })
+        return res.end('Not Found')
+      }
+      res.writeHead(200, { ...basicHeaders, 'Content-Type': asset.contentType })
+      return res.end(asset.body)
     }
     if (req.method === 'GET' && req.url === '/health')
       return json(res, { app: 'openlife', instance, ready, rollback })
@@ -914,7 +1035,7 @@ const server = createServer(async (req, res) => {
     const result = await act(payload)
     json(res, { result, state: snapshot() })
   } catch (error) {
-    json(res, { error: error.message }, 400)
+    json(res, { error: redactSecrets(error?.message || '请求失败') }, 400)
   } finally {
     if (write) requests--
   }
@@ -982,6 +1103,7 @@ function tick(starting = false) {
   if (timersDue) {
     lastReview = +now
     void pollWatches().catch(() => {})
+    void syncDueExtensions(+now).catch(() => {})
     if (installed.codex) void refreshCodexQuota().catch(() => {})
     reviewTick(enqueue, +now)
   }

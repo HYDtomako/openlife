@@ -178,6 +178,75 @@ test('hasRollbackTarget reports true only when an actual rollback version or pen
   }
 })
 
+test('hasRollbackTarget enforces templateHash isolation and resolves web/*.js and data/extensions/* paths', () => {
+  const base = mkdtempSync(join(tmpdir(), 'openlife-rollback-ext-test-'))
+  try {
+    const runtimeDir = join(base, 'runtime')
+    const dataDir = join(base, 'data')
+    const versionsDir = join(dataDir, 'versions')
+    mkdirSync(join(runtimeDir, 'web'), { recursive: true })
+    mkdirSync(join(dataDir, 'extensions', 'demo'), { recursive: true })
+    mkdirSync(versionsDir, { recursive: true })
+
+    writeFileSync(join(runtimeDir, '.template-manifest.json'), JSON.stringify({ version: '0.1.0', hash: 'h1' }))
+    writeFileSync(join(runtimeDir, 'server.mjs'), '// v1')
+    writeFileSync(join(runtimeDir, 'web', 'host.js'), 'export const host = 1')
+    writeFileSync(join(dataDir, 'extensions', 'demo', 'manifest.json'), '{"id":"demo"}')
+
+    const id1 = '11111111-1111-4111-8111-111111111111'
+    const id2 = '22222222-2222-4222-8222-222222222222'
+    writeFileSync(
+      join(versionsDir, id1 + '.json'),
+      JSON.stringify({
+        'server.mjs': '// v1',
+        'host.js': 'export const host = 1',
+        'extensions/demo/manifest.json': '{"id":"demo"}',
+      }),
+    )
+    writeFileSync(join(versionsDir, id2 + '.json'), JSON.stringify({ 'server.mjs': '// v0' }))
+
+    // Matching templateHash + matching web/host.js + matching data/extensions/demo/manifest.json -> false
+    writeFileSync(
+      join(versionsDir, 'history.json'),
+      JSON.stringify({
+        site: runtimeDir,
+        templateHash: 'h1',
+        rows: [{ id: id1, source: 's1', failed: false }],
+      }),
+    )
+    assert.equal(hasRollbackTarget({ runtimeDir, dataDir }), false)
+
+    // Diverged web/host.js -> true
+    writeFileSync(join(runtimeDir, 'web', 'host.js'), 'export const host = 2')
+    assert.equal(hasRollbackTarget({ runtimeDir, dataDir }), true)
+    writeFileSync(join(runtimeDir, 'web', 'host.js'), 'export const host = 1')
+    assert.equal(hasRollbackTarget({ runtimeDir, dataDir }), false)
+
+    // Diverged data/extensions/demo/manifest.json -> true
+    writeFileSync(join(dataDir, 'extensions', 'demo', 'manifest.json'), '{"id":"demo","title":"v2"}')
+    assert.equal(hasRollbackTarget({ runtimeDir, dataDir }), true)
+    writeFileSync(join(dataDir, 'extensions', 'demo', 'manifest.json'), '{"id":"demo"}')
+
+    // Mismatched templateHash returns false even with multiple history rows
+    writeFileSync(
+      join(versionsDir, 'history.json'),
+      JSON.stringify({
+        site: runtimeDir,
+        templateHash: 'h1',
+        rows: [
+          { id: id1, source: 's1', failed: false },
+          { id: id2, source: 's0', failed: false },
+        ],
+      }),
+    )
+    assert.equal(hasRollbackTarget({ runtimeDir, dataDir }), true)
+    writeFileSync(join(runtimeDir, '.template-manifest.json'), JSON.stringify({ version: '0.2.0', hash: 'h2' }))
+    assert.equal(hasRollbackTarget({ runtimeDir, dataDir }), false)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
 test('resolvePort allocates an available loopback port when preferred is unused', async () => {
   const base = mkdtempSync(join(tmpdir(), 'openlife-port-test-'))
   try {

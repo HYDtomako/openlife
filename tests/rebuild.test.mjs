@@ -267,6 +267,7 @@ test('2. Full domain CRUD tools via createTools (schedule, goal, memory, feature
       'openlife_notion',
       'openlife_web_fetch',
       'openlife_web_search',
+      'openlife_access',
     ],
   )
 
