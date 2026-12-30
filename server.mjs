@@ -31,7 +31,15 @@ import {
   setExtensionPin,
 } from './lib/extensions.mjs'
 import { redactSecrets } from './lib/secrets.mjs'
-import { preview, approveChange, undoChange, site, actionFiles } from './lib/evolution.mjs'
+import {
+  preview,
+  approveChange,
+  undoChange,
+  site,
+  actionFiles,
+  resetDevWorkspace,
+  hasDevWorkspace,
+} from './lib/evolution.mjs'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
@@ -57,6 +65,7 @@ import {
   refreshAgyUsage,
   refreshCodexQuota,
   usageSummary,
+  listHostPlugins,
 } from './lib/engines.mjs'
 import { listEngineModels, validateEngineModel } from './lib/engine-model.mjs'
 import { testHelperApi, routeRequestFast } from './lib/helper-api.mjs'
@@ -64,9 +73,11 @@ import { onActivity, inbox } from './lib/store.mjs'
 import {
   enqueue,
   stopCard,
+  steerCard,
   recover,
   supplement,
   dispatchAsyncDevelop,
+  findActiveAsyncCoding,
   getLiveProgress,
   allLiveProgress,
   getLiveRevision,
@@ -207,6 +218,13 @@ const files = {
 function snapshot() {
   const lists = ['bots', 'cards', 'jobs', 'goals']
   const data = Object.fromEntries(lists.map((k) => [k, all(k)]))
+  data.bots = data.bots.map((b) => ({
+    ...b,
+    canDevelop: Boolean(b.canDevelop),
+    projectPath: typeof b.projectPath === 'string' ? b.projectPath : '',
+    allowedPlugins: Array.isArray(b.allowedPlugins) ? b.allowedPlugins : [],
+    hasDevWorkspace: hasDevWorkspace(b.id),
+  }))
   data.conversations = Object.fromEntries(
     data.bots.map((bot) => [bot.id, { ...sessionView(bot), review: checkinView(bot) }]),
   )
@@ -300,6 +318,7 @@ function changeCard({ id, op, text, outcome, time, until, files, photo, bot }) {
     })
   }
   if (op === 'stop') return stopCard(c)
+  if (op === 'steer') return steerCard(c, str(text, 2000))
   if (op === 'reassign') {
     check(
       c.request && ['queued', 'running', 'open', 'suggested', 'error', 'cancelled'].includes(c.state),
@@ -338,8 +357,34 @@ function changeCard({ id, op, text, outcome, time, until, files, photo, bot }) {
         request: c.request,
         surface: c.surface || 'full',
         title: c.title,
+        ...(c.wipDir ? { resumeDir: c.wipDir } : {}),
       })
+      if (dispatched.reused && dispatched.state === 'open') {
+        return finish('该任务已生成待确认审批卡，请直接审阅', { child: dispatched.cardId })
+      }
+      if (dispatched.reused) {
+        return finish('相同后台开发任务正在进行中，无需重复启动', { child: dispatched.cardId })
+      }
       return finish('已重新启动后台开发', { child: dispatched.cardId })
+    }
+    const linkedCoding = c.child
+      ? (() => {
+          const linked = get('cards', c.child)
+          return linked?.asyncCoding &&
+            (linked.state === 'running' || (linked.state === 'open' && linked.type === 'app_edit'))
+            ? linked
+            : null
+        })()
+      : null
+    const existingCoding =
+      linkedCoding || findActiveAsyncCoding(c.bot, { task: c.request, parentId: c.id })
+    if (existingCoding) {
+      return finish(
+        existingCoding.state === 'open'
+          ? '后台开发已完成，请直接审阅审批卡'
+          : '后台开发仍在进行中，无需重复启动',
+        { child: existingCoding.id },
+      )
     }
     const child = enqueue({
       bot: c.bot,
@@ -949,6 +994,9 @@ async function act({ type, data = {} }) {
       if (
         prevBot &&
         (Boolean(result?.inheritEngineTools) !== Boolean(prevBot.inheritEngineTools) ||
+          Boolean(result?.canDevelop) !== Boolean(prevBot.canDevelop) ||
+          (result?.projectPath || '') !== (prevBot.projectPath || '') ||
+          JSON.stringify(result?.allowedPlugins || []) !== JSON.stringify(prevBot.allowedPlugins || []) ||
           (result?.effort || '') !== (prevBot.effort || '') ||
           (result?.engine || '') !== (prevBot.engine || '') ||
           (result?.model || '') !== (prevBot.model || ''))
@@ -961,11 +1009,21 @@ async function act({ type, data = {} }) {
   }
   if (type === 'extSync') return syncExtension(data.id)
   if (type === 'extPin') return setExtensionPin(data.id, !!data.pin)
+  if (type === 'resetDevWorkspace') {
+    check(data?.botId, '请指定助手 ID')
+    requireItem('bots', data.botId)
+    closeConversation(data.botId)
+    return resetDevWorkspace(data.botId)
+  }
   if (type === 'grantAccess') return grantAccessCard(data)
   if (type === 'applySource') return approveChange(data.id, data.key)
   if (type === 'undoSource') return undoChange()
   if (type === 'sync') return syncGithub()
   if (type === 'publish') return publishCard(data.id)
+  if (type === 'card' && data?.op === 'steer') {
+    const c = requireItem('cards', data.id)
+    return steerCard(c, str(data.text, 2000))
+  }
   return transaction(() => {
     if (type === 'unwatch') {
       const w = requireItem('watches', data.id)
@@ -1156,6 +1214,10 @@ const server = createServer(async (req, res) => {
         parsedUrl.searchParams.get('refresh') === '1' || parsedUrl.searchParams.get('refresh') === 'true'
       const modelsResult = await listEngineModels(engine, { refresh })
       return json(res, modelsResult)
+    }
+    if (req.method === 'GET' && parsedUrl.pathname === '/api/host-plugins') {
+      const engine = (parsedUrl.searchParams.get('engine') || 'codex').trim()
+      return json(res, listHostPlugins(engine))
     }
     if (req.method === 'GET' && (parsedUrl.pathname === '/api' || parsedUrl.pathname === '/api/state')) {
       const login = github.loginStatus()

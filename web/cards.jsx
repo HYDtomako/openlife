@@ -42,6 +42,7 @@ import {
   clock,
   dateText,
   isActive,
+  isBackgroundReview,
   isVisibleActive,
   isOpen,
   Empty,
@@ -614,7 +615,7 @@ function LiveProgressBlock({ card, live }) {
   const stage = live?.stage || (isQueued ? 'queued' : isAsyncCoding ? 'coding' : 'thinking')
   const rawSteps = Array.isArray(live?.steps) ? live.steps.filter((s) => s && s.label) : []
   const hasTrail = rawSteps.length >= 2 || (rawSteps.length === 1 && rawSteps[0].label !== activeLabel)
-  const visibleSteps = showAll ? rawSteps : rawSteps.slice(-4)
+  const visibleSteps = showAll ? rawSteps : rawSteps.slice(-6)
   const hiddenCount = Math.max(0, rawSteps.length - visibleSteps.length)
 
   return (
@@ -690,14 +691,82 @@ function LiveProgressBlock({ card, live }) {
               )
             })}
           </ol>
-          {showAll && rawSteps.length > 4 && (
+          {showAll && rawSteps.length > 6 && (
             <button type="button" className="liveMoreBtn" onClick={() => setShowAll(false)}>
-              仅看最近 4 步
+              仅看最近 6 步
             </button>
           )}
         </div>
       )}
     </div>
+  )
+}
+function CardSteerBar({ card }) {
+  const { act, toast } = useApp()
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(e) {
+    e?.preventDefault()
+    const trimmed = text.trim()
+    if (!trimmed || sending) return
+    setSending(true)
+    setError('')
+    let errMsg = ''
+    const res = await act(
+      'card',
+      { id: card.id, op: 'steer', text: trimmed },
+      {
+        silent: true,
+        onError: (err) => {
+          errMsg = err?.message || '发送失败，请稍后重试'
+        },
+      },
+    )
+    setSending(false)
+    if (res && res.ok === false) {
+      const msg = res.reason || res.error || '当前步骤暂不支持中途插话，可稍后再试'
+      setError(msg)
+      toast(msg)
+      return
+    }
+    if (!res && errMsg) {
+      setError(errMsg)
+      toast(errMsg)
+      return
+    }
+    setText('')
+    toast('已发送插话纠偏')
+  }
+
+  return (
+    <form className="cardSteerForm" onSubmit={submit}>
+      <div className="cardSteerRow">
+        <input
+          type="text"
+          className="cardSteerInput"
+          value={text}
+          maxLength={1000}
+          disabled={sending}
+          placeholder="中途插话或纠偏…"
+          aria-label="中途插话或纠偏"
+          onChange={(e) => {
+            setText(e.target.value)
+            if (error) setError('')
+          }}
+        />
+        <button type="submit" className="cardSteerBtn" disabled={sending || !text.trim()}>
+          {sending && <LoaderCircle size={12} className="spin" />}
+          发送
+        </button>
+      </div>
+      {error && (
+        <p className="cardSteerError" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
   )
 }
 export function TaskCard({ card, details = false }) {
@@ -917,6 +986,12 @@ export function TaskCard({ card, details = false }) {
         <CardProposal card={card} time={time} setTime={setTime} readonly={!manageable} />
       )}
       {waiting && <LiveProgressBlock card={card} live={liveProgress} />}
+      {card.state === 'running' && !isBackgroundReview(card) && <CardSteerBar card={card} />}
+      {['error', 'cancelled'].includes(card.state) && card.wipDir && (
+        <div className="wipDraftBadge" role="status">
+          已保留半成品草稿 · 点「重试」可接着做
+        </div>
+      )}
       {snoozed && (
         <p className="sub">
           将在 {dateText(card.until)} {clock(card.until)} 提醒
