@@ -145,13 +145,15 @@ function formatEngineModel(engine, model) {
   const engineLabel = engine ? engineNames[engine] || engine : ''
   return [engineLabel, model || ''].filter(Boolean).join(' / ')
 }
-const riskyAction = (c) => ['github', 'app_edit', 'local', 'bot_pause'].includes(c.type)
+const riskyAction = (c) => ['github', 'gmail', 'notion', 'app_edit', 'local', 'bot_pause'].includes(c.type)
 const labels = {
   result: '待阅读',
   source: '待查看',
   app_edit: '源码改动',
   schedule: '定时任务',
   github: '发布审批',
+  gmail: '邮件审批',
+  notion: 'Notion 审批',
   ask: '等你回复',
   goal: '目标确认',
   progress: '补充进展',
@@ -166,6 +168,8 @@ const confirms = {
   local: '确认执行',
   schedule: '开启简报',
   github: '确认发布',
+  gmail: '确认发送',
+  notion: '确认写入',
   goal: '保存目标',
   progress: '保存进展',
   watch: '确认关注',
@@ -294,6 +298,35 @@ function CardProposal({ card, time, setTime, readonly }) {
       </div>
     )
   }
+  if (card.type === 'gmail') {
+    const opText = { send: '发送邮件', reply: '回复邮件', draft: '保存草稿' }[a.operation] || '发送邮件'
+    return (
+      <div className="proposal">
+        <b>{[opText, a.account].filter(Boolean).join(' · ')}</b>
+        {a.to && <p>收件人 · {a.to}</p>}
+        {a.cc && <p>抄送 · {a.cc}</p>}
+        {a.subject && <p>主题 · {a.subject}</p>}
+        {a.body && <div className="raw">{a.body}</div>}
+      </div>
+    )
+  }
+  if (card.type === 'notion') {
+    const opText =
+      { append: '追加内容', create_page: '新建页面', comment: '发表评论' }[a.operation] || '写入 Notion'
+    const targetId = a.operation === 'create_page' ? a.parentId : a.pageId
+    return (
+      <div className="proposal">
+        <b>{[opText, a.workspaceName].filter(Boolean).join(' · ')}</b>
+        {targetId && (
+          <p>
+            目标{a.operation === 'create_page' && a.parentType === 'database' ? '数据库' : '页面'} · {targetId}
+          </p>
+        )}
+        {a.title && <p>标题 · {a.title}</p>}
+        {a.body && <div className="raw">{a.body}</div>}
+      </div>
+    )
+  }
   if (card.type === 'watch')
     return (
       <div className="proposal">
@@ -361,7 +394,9 @@ export function TaskCard({ card, details = false }) {
           : '加入日历'
       : card.type === 'watch' && card.action?.op === 'stop'
         ? '停止关注'
-        : opNames[card.type] || confirms[card.type]
+        : card.type === 'gmail' && card.action?.operation === 'draft'
+          ? '保存草稿'
+          : opNames[card.type] || confirms[card.type]
   async function change(op, extra = {}) {
     if (busy) return
     setBusy(true)
@@ -553,7 +588,13 @@ export function TaskCard({ card, details = false }) {
         )}
         {card.url && (
           <a className="link" href={card.url} target="_blank" rel="noreferrer">
-            在 GitHub 查看
+            {card.sourceKind === 'gmail' || card.type === 'gmail'
+              ? '在 Gmail 查看'
+              : card.sourceKind === 'notion' || card.type === 'notion'
+                ? '在 Notion 查看'
+                : card.url.includes('github.com')
+                  ? '在 GitHub 查看'
+                  : '查看原链接'}
             <ExternalLink />
           </a>
         )}
@@ -576,11 +617,15 @@ export function TaskCard({ card, details = false }) {
                     : card.engine === 'claude'
                       ? 'Claude Code'
                       : card.state === 'sending'
-                        ? 'GitHub'
+                        ? card.type === 'gmail'
+                          ? 'Gmail'
+                          : card.type === 'notion'
+                            ? 'Notion'
+                            : 'GitHub'
                         : 'Codex'}
           </span>
         )}
-        {card.state === 'uncertain' && (
+        {card.state === 'uncertain' && card.type === 'github' && card.action?.repo && (
           <a
             className="link"
             href={'https://github.com/' + card.action.repo}
@@ -688,7 +733,7 @@ export function TaskCard({ card, details = false }) {
                   onClick={() =>
                     card.type === 'app_edit'
                       ? show('source', card)
-                      : change(card.type === 'github' ? 'publish' : 'approve')
+                      : change(['github', 'gmail', 'notion'].includes(card.type) ? 'publish' : 'approve')
                   }
                 >
                   {busy && <LoaderCircle className="spin" />}

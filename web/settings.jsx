@@ -8,9 +8,12 @@ import {
   ChevronRight,
   Cpu,
   ExternalLink,
+  FileText,
   FolderOpen,
   Github,
+  KeyRound,
   LoaderCircle,
+  Mail,
   PauseCircle,
   Pencil,
   PlayCircle,
@@ -18,6 +21,7 @@ import {
   RefreshCw,
   RotateCcw,
   ScrollText,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Target,
@@ -277,6 +281,8 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
   const [engine, setEngine] = useState(defaultEngine)
   const [model, setModel] = useState(bot?.model || '')
   const [github, setGithub] = useState(!!bot?.github)
+  const [gmail, setGmail] = useState(!!bot?.gmail)
+  const [notion, setNotion] = useState(!!bot?.notion)
   const [proactive, setProactive] = useState(bot ? bot.proactive !== false : true)
   const [checkinCadence, setCheckinCadence] = useState(bot?.checkinCadence || '2d')
   const [saving, setSaving] = useState(false)
@@ -291,6 +297,8 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
       engine !== (bot.engine || 'codex') ||
       model !== (bot.model || '') ||
       github !== !!bot.github ||
+      gmail !== !!bot.gmail ||
+      notion !== !!bot.notion ||
       proactive !== (bot.proactive !== false) ||
       checkinCadence !== (bot.checkinCadence || '2d')
 
@@ -312,6 +320,8 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
       engine,
       model: model.trim(),
       github,
+      gmail,
+      notion,
       proactive,
       checkinCadence,
     })
@@ -510,9 +520,35 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
           <div className="sRow">
             <div className="sRowMain">
               <div className="sRowTitle">GitHub 权限</div>
-              <div className="sRowDesc">查询已连仓库，并可提交议题/评论/PR 审批提案</div>
+              <div className="sRowDesc">
+                {state.connectors?.github?.connected
+                  ? '查询已连仓库，并可提交议题/评论/PR 审批提案'
+                  : '尚未在「数据连接」中连接 GitHub 账号'}
+              </div>
             </div>
             <Switch checked={github} onChange={setGithub} label="GitHub 权限" />
+          </div>
+          <div className="sRow">
+            <div className="sRowMain">
+              <div className="sRowTitle">Gmail 权限</div>
+              <div className="sRowDesc">
+                {state.connectors?.gmail?.connected
+                  ? '搜索与阅读邮件，并可提交发送/回复/草稿审批提案'
+                  : '尚未在「数据连接」中连接 Gmail 账号'}
+              </div>
+            </div>
+            <Switch checked={gmail} onChange={setGmail} label="Gmail 权限" />
+          </div>
+          <div className="sRow">
+            <div className="sRowMain">
+              <div className="sRowTitle">Notion 权限</div>
+              <div className="sRowDesc">
+                {state.connectors?.notion?.connected
+                  ? '搜索与阅读页面/数据库，并可提交写入/新建/评论审批提案'
+                  : '尚未在「数据连接」中连接 Notion 工作区'}
+              </div>
+            </div>
+            <Switch checked={notion} onChange={setNotion} label="Notion 权限" />
           </div>
         </div>
       </div>
@@ -782,9 +818,9 @@ function AssistantsPane({ selectedId, onSelect }) {
                   {ENGINE_LABELS[b.engine] || b.engine}
                   {b.model ? ' · ' + b.model : ''}
                 </span>
-                {b.github && (
-                  <span className="sGroupHint" title="已授权：GitHub">
-                    GitHub
+                {(b.github || b.gmail || b.notion) && (
+                  <span className="sGroupHint" title="已授权的数据连接">
+                    {[b.github && 'GitHub', b.gmail && 'Gmail', b.notion && 'Notion'].filter(Boolean).join(' · ')}
                   </span>
                 )}
                 <ChevronRight size={16} className="sRowChevron" />
@@ -1074,13 +1110,53 @@ function UsagePane() {
   )
 }
 
+function SyncHealthLine({ info }) {
+  if (!info || info.status === 'disconnected') return null
+  if (info.status === 'failing') {
+    return (
+      <div className="sConnHealth failing">
+        <span>同步异常 · 连续失败 {info.fails || 1} 次</span>
+        {info.failingSince > 0 && <span>始于 {dateText(info.failingSince)} {clock(info.failingSince)}</span>}
+        <span>{info.lastOk > 0 ? `上次成功 ${dateText(info.lastOk)} ${clock(info.lastOk)}` : '尚未成功同步'}</span>
+      </div>
+    )
+  }
+  if (info.lastOk > 0) {
+    return (
+      <div className="sConnHealth">
+        <span>上次成功同步 {dateText(info.lastOk)} {clock(info.lastOk)}</span>
+      </div>
+    )
+  }
+  return <div className="sConnHealth"><span>已连接，等待首次同步</span></div>
+}
+
+function statusPill(info, labelConnected) {
+  if (!info || info.status === 'disconnected') return <span className="sPill off">未连接</span>
+  if (info.status === 'failing') return <span className="sPill danger">同步异常</span>
+  return <span className="sPill ok">{labelConnected}</span>
+}
+
 function ConnectionsPane() {
   const { state, act, toast } = useApp()
   const [ghBusy, setGhBusy] = useState(false)
   const [watchBusy, setWatchBusy] = useState('')
+  const [gmailBusy, setGmailBusy] = useState(false)
+  const [gmailCredEdit, setGmailCredEdit] = useState(false)
+  const [gmailRawJson, setGmailRawJson] = useState('')
+  const [gmailClientId, setGmailClientId] = useState('')
+  const [gmailClientSecret, setGmailClientSecret] = useState('')
+  const [gmailAuthUrl, setGmailAuthUrl] = useState('')
+  const [gmailQueryDraft, setGmailQueryDraft] = useState(null)
+  const [notionBusy, setNotionBusy] = useState(false)
+  const [notionToken, setNotionToken] = useState('')
 
   const { github, lastSync, syncError } = state.settings
   const { login } = state
+  const ghInfo = state.connectors?.github || { status: github ? 'ready' : 'disconnected' }
+  const gmInfo = state.connectors?.gmail || { status: 'disconnected', credentials: { configured: false }, auth: { status: 'idle' } }
+  const ntInfo = state.connectors?.notion || { status: 'disconnected' }
+  const gmailQueryValue = gmailQueryDraft ?? gmInfo.query ?? ''
 
   async function toggleWatchAnalyze(w) {
     if (watchBusy) return
@@ -1105,18 +1181,81 @@ function ConnectionsPane() {
     if (result) toast('同步完成，共 ' + result.count + ' 项动态')
   }
 
+  async function saveGmailCredentials() {
+    setGmailBusy(true)
+    const payload = gmailRawJson.trim()
+      ? { rawJson: gmailRawJson.trim() }
+      : { clientId: gmailClientId.trim(), clientSecret: gmailClientSecret.trim() }
+    const res = await act('gmailSaveCredentials', payload)
+    setGmailBusy(false)
+    if (res?.configured) {
+      setGmailRawJson('')
+      setGmailClientId('')
+      setGmailClientSecret('')
+      setGmailCredEdit(false)
+      toast('已保存 Google OAuth 凭据')
+    }
+  }
+
+  async function startGmailAuth() {
+    setGmailBusy(true)
+    const res = await act('gmailStartAuth', {})
+    setGmailBusy(false)
+    if (res?.authUrl) {
+      setGmailAuthUrl(res.authUrl)
+      window.open(res.authUrl, '_blank', 'noopener,noreferrer')
+      toast('已打开 Google 授权页面，完成后返回本页')
+    }
+  }
+
+  async function syncGmailNow() {
+    setGmailBusy(true)
+    const res = await act('gmailSync', {})
+    setGmailBusy(false)
+    if (res) toast('Gmail 同步完成，新增 ' + res.count + ' 封邮件')
+  }
+
+  async function saveGmailQuery() {
+    setGmailBusy(true)
+    const res = await act('gmailWatch', { query: gmailQueryValue })
+    setGmailBusy(false)
+    if (res) {
+      setGmailQueryDraft(null)
+      toast('已更新 Gmail 监控筛选条件')
+    }
+  }
+
+  async function connectNotion() {
+    if (!notionToken.trim()) return toast('请输入 Notion Integration Token')
+    setNotionBusy(true)
+    const res = await act('notionConnect', { token: notionToken.trim() })
+    setNotionBusy(false)
+    if (res?.workspaceName) {
+      setNotionToken('')
+      toast('已连接 Notion · ' + res.workspaceName)
+    }
+  }
+
+  async function syncNotionNow() {
+    setNotionBusy(true)
+    const res = await act('notionSync', {})
+    setNotionBusy(false)
+    if (res) toast('Notion 同步完成，更新 ' + res.count + ' 项内容')
+  }
+
   return (
     <div className="settingsPane">
       <div className="settingsPaneHead">
         <div>
           <h1>数据连接</h1>
-          <p className="settingsPaneSub">管理 GitHub 账号与仓库关注；其余外部工具由各推理引擎原生继承。</p>
+          <p className="settingsPaneSub">所有外部数据连接均由 OpenLife 独立管理，统一跨 Codex、Claude Code 与 Antigravity 生效，外发写入均需审批。</p>
         </div>
       </div>
 
       <div className="sGroup">
         <div className="sGroupBar">
-          <span className="sGroupTitle">代码与协作</span>
+          <span className="sGroupTitle">外部数据源</span>
+          <span className="sGroupHint">凭据仅保存在本机 secrets.json</span>
         </div>
         <div className="sCard">
           <div className="sRow">
@@ -1126,19 +1265,14 @@ function ConnectionsPane() {
             <div className="sRowMain">
               <div className="sRowTitle">
                 GitHub
-                {github ? (
-                  <span className="sPill ok">@{github}</span>
-                ) : (
-                  <span className="sPill off">未连接</span>
-                )}
+                {statusPill(ghInfo, github ? '@' + github : '已连接')}
               </div>
               <div className="sRowDesc">
                 {github
-                  ? lastSync
-                    ? '每 30 分钟自动同步 · 最近于 ' + dateText(lastSync) + ' ' + clock(lastSync)
-                    : '已绑定本机 GitHub CLI，可立即同步待审 PR 与议题'
+                  ? '每 30 分钟自动同步待审 PR 与议题'
                   : '复用本机 GitHub CLI 账号，支持查询仓库与审批后发布'}
               </div>
+              {github && <SyncHealthLine info={ghInfo} />}
             </div>
             <div className="sRowEnd">
               {github ? (
@@ -1187,8 +1321,8 @@ function ConnectionsPane() {
             </div>
           )}
 
-          {((github && syncError) || (!github && login.status === 'error')) && (
-            <div className="sWarnBanner">{github ? syncError : login.error}</div>
+          {((github && (ghInfo.error || syncError)) || (!github && login.status === 'error')) && (
+            <div className="sWarnBanner">{github ? (ghInfo.error || syncError) : login.error}</div>
           )}
 
           {state.watches?.length > 0 && (
@@ -1247,26 +1381,287 @@ function ConnectionsPane() {
               })}
             </div>
           )}
+
+          {/* Gmail OAuth */}
+          <div className="sRow">
+            <span className="sIconBox gmail">
+              <Mail size={18} />
+            </span>
+            <div className="sRowMain">
+              <div className="sRowTitle">
+                Gmail
+                {statusPill(gmInfo, gmInfo.email || '已连接')}
+              </div>
+              <div className="sRowDesc">
+                {gmInfo.connected
+                  ? '每 10 分钟扫描重要新邮件；发送、回复与草稿均需审批'
+                  : '使用自建 Google Cloud 桌面端 OAuth 凭据直连 Gmail API'}
+              </div>
+              {gmInfo.connected && <SyncHealthLine info={gmInfo} />}
+            </div>
+            <div className="sRowEnd">
+              {gmInfo.connected ? (
+                <>
+                  <button type="button" className="sBtn" onClick={syncGmailNow} disabled={gmailBusy}>
+                    <RefreshCw size={13} className={gmailBusy ? 'spin' : ''} />
+                    同步
+                  </button>
+                  <button
+                    type="button"
+                    className="sBtn danger"
+                    onClick={async () => {
+                      if (await act('gmailDisconnect', {})) toast('已断开 Gmail 连接')
+                    }}
+                  >
+                    断开
+                  </button>
+                </>
+              ) : gmInfo.credentials?.configured && !gmailCredEdit ? (
+                <>
+                  <button type="button" className="sBtn subtle" onClick={() => setGmailCredEdit(true)}>
+                    <KeyRound size={13} />
+                    凭据
+                  </button>
+                  <button type="button" className="sBtn primary" onClick={startGmailAuth} disabled={gmailBusy}>
+                    {gmailBusy && <LoaderCircle size={13} className="spin" />}
+                    {gmInfo.auth?.status === 'waiting' ? '重新打开授权' : '授权连接 Gmail'}
+                  </button>
+                </>
+              ) : null}
+            </div>
+          </div>
+
+          {!gmInfo.connected && (!gmInfo.credentials?.configured || gmailCredEdit) && (
+            <div className="sSubBlock">
+              <details className="sConnGuide" open={!gmInfo.credentials?.configured}>
+                <summary>如何获取 Google Cloud 桌面端 OAuth 凭据？</summary>
+                <ol>
+                  <li>打开 Google Cloud Console，启用 <strong>Gmail API</strong>。</li>
+                  <li>配置 OAuth 同意屏幕（选择 External / 测试用户添加自己的 Gmail）。</li>
+                  <li>在「凭据」中创建 <strong>OAuth 客户端 ID → 桌面应用</strong>，下载 JSON 或复制 Client ID / Secret。</li>
+                </ol>
+              </details>
+              <div className="sConnForm">
+                <textarea
+                  className="sTextarea"
+                  rows={2}
+                  placeholder="可直接粘贴下载的 OAuth 桌面端 JSON 内容…"
+                  value={gmailRawJson}
+                  onChange={(e) => setGmailRawJson(e.target.value)}
+                />
+                <div className="sConnRow">
+                  <input
+                    className="sInput"
+                    placeholder="或手动填写 Client ID"
+                    value={gmailClientId}
+                    onChange={(e) => setGmailClientId(e.target.value)}
+                  />
+                  <input
+                    className="sInput"
+                    type="password"
+                    placeholder="Client Secret"
+                    value={gmailClientSecret}
+                    onChange={(e) => setGmailClientSecret(e.target.value)}
+                  />
+                </div>
+                <div className="sRowEnd" style={{ justifyContent: 'flex-end' }}>
+                  {gmailCredEdit && (
+                    <button type="button" className="sBtn subtle" onClick={() => setGmailCredEdit(false)}>
+                      取消
+                    </button>
+                  )}
+                  {gmInfo.credentials?.configured && (
+                    <button
+                      type="button"
+                      className="sBtn danger"
+                      onClick={async () => {
+                        if (await act('gmailClearCredentials', {})) {
+                          setGmailCredEdit(false)
+                          toast('已清除 Gmail OAuth 凭据')
+                        }
+                      }}
+                    >
+                      清除凭据
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="sBtn primary"
+                    disabled={gmailBusy || (!gmailRawJson.trim() && (!gmailClientId.trim() || !gmailClientSecret.trim()))}
+                    onClick={saveGmailCredentials}
+                  >
+                    保存凭据
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {!gmInfo.connected && gmInfo.credentials?.configured && !gmailCredEdit && (
+            <div className="sSubBlock">
+              <div className="sFieldSub">
+                已配置凭据：{gmInfo.credentials.clientIdHint}
+                {gmInfo.auth?.status === 'waiting' && gmailAuthUrl && (
+                  <>
+                    {' · '}
+                    <a href={gmailAuthUrl} target="_blank" rel="noreferrer">
+                      再次打开 Google 授权页
+                    </a>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {((gmInfo.connected && gmInfo.error) || (!gmInfo.connected && gmInfo.auth?.status === 'error')) && (
+            <div className="sWarnBanner">{gmInfo.connected ? gmInfo.error : gmInfo.auth?.error}</div>
+          )}
+
+          {gmInfo.connected && (
+            <div className="sSubBlock">
+              <div className="sRow" style={{ padding: 0 }}>
+                <div className="sRowMain">
+                  <div className="sRowTitle">后台监控重要新邮件</div>
+                  <div className="sRowDesc">自动拉取符合筛选条件的新邮件并生成待查看卡片</div>
+                </div>
+                <Switch
+                  checked={gmInfo.watch !== false}
+                  disabled={gmailBusy}
+                  onChange={async (v) => {
+                    await act('gmailWatch', { watch: v })
+                    toast(v ? '已开启 Gmail 后台监控' : '已关闭 Gmail 后台监控')
+                  }}
+                  label="后台监控重要新邮件"
+                />
+              </div>
+              <div className="sConnRow">
+                <input
+                  className="sInput"
+                  placeholder="默认：in:inbox is:unread (is:important OR category:primary) newer_than:2d"
+                  value={gmailQueryValue}
+                  onChange={(e) => setGmailQueryDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') saveGmailQuery()
+                  }}
+                />
+                <button
+                  type="button"
+                  className="sBtn"
+                  disabled={gmailBusy || gmailQueryDraft === null}
+                  onClick={saveGmailQuery}
+                >
+                  保存筛选
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Notion Integration Token */}
+          <div className="sRow">
+            <span className="sIconBox notion">
+              <FileText size={18} />
+            </span>
+            <div className="sRowMain">
+              <div className="sRowTitle">
+                Notion
+                {statusPill(ntInfo, ntInfo.workspaceName || '已连接')}
+              </div>
+              <div className="sRowDesc">
+                {ntInfo.connected
+                  ? `${ntInfo.name || 'Notion Integration'} · 每 15 分钟检查页面更新，写入需审批`
+                  : '使用 Notion Internal Integration Token 直连官方 API'}
+              </div>
+              {ntInfo.connected && <SyncHealthLine info={ntInfo} />}
+            </div>
+            {ntInfo.connected && (
+              <div className="sRowEnd">
+                <button type="button" className="sBtn" onClick={syncNotionNow} disabled={notionBusy}>
+                  <RefreshCw size={13} className={notionBusy ? 'spin' : ''} />
+                  同步
+                </button>
+                <button
+                  type="button"
+                  className="sBtn danger"
+                  onClick={async () => {
+                    if (await act('notionDisconnect', {})) toast('已断开 Notion 连接')
+                  }}
+                >
+                  断开
+                </button>
+              </div>
+            )}
+          </div>
+
+          {!ntInfo.connected && (
+            <div className="sSubBlock">
+              <div className="sConnRow">
+                <input
+                  className="sInput"
+                  type="password"
+                  placeholder="输入 Internal Integration Token (ntn_... 或 secret_...)"
+                  value={notionToken}
+                  onChange={(e) => setNotionToken(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') connectNotion()
+                  }}
+                />
+                <button
+                  type="button"
+                  className="sBtn primary"
+                  disabled={notionBusy || !notionToken.trim()}
+                  onClick={connectNotion}
+                >
+                  {notionBusy && <LoaderCircle size={13} className="spin" />}
+                  连接 Notion
+                </button>
+              </div>
+              <div className="sFieldSub">
+                连接后，别忘了在需要访问的 Notion 页面右上角「… → Connections」中添加该 Integration。
+              </div>
+            </div>
+          )}
+
+          {ntInfo.connected && ntInfo.error && <div className="sWarnBanner">{ntInfo.error}</div>}
+
+          {ntInfo.connected && (
+            <div className="sSubBlock">
+              <div className="sRow" style={{ padding: 0 }}>
+                <div className="sRowMain">
+                  <div className="sRowTitle">后台监控页面更新</div>
+                  <div className="sRowDesc">自动发现近期编辑过的授权页面或数据库并生成待查看卡片</div>
+                </div>
+                <Switch
+                  checked={ntInfo.watch !== false}
+                  disabled={notionBusy}
+                  onChange={async (v) => {
+                    await act('notionWatch', { watch: v })
+                    toast(v ? '已开启 Notion 后台监控' : '已关闭 Notion 后台监控')
+                  }}
+                  label="后台监控页面更新"
+                />
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
       <div className="sGroup">
         <div className="sGroupBar">
-          <span className="sGroupTitle">原生外部工具与 MCP</span>
-          <span className="sGroupHint">自动继承</span>
+          <span className="sGroupTitle">数据连接边界</span>
+          <span className="sGroupHint">OpenLife 独占管理</span>
         </div>
         <div className="sCard">
           <div className="sRow">
-            <span className="sIconBox blue">
-              <Blocks size={18} />
+            <span className="sIconBox green">
+              <ShieldCheck size={18} />
             </span>
             <div className="sRowMain">
-              <div className="sRowTitle">继承本机引擎的 MCP、Skills 与 Apps</div>
+              <div className="sRowTitle">纯净引擎隔离 · 统一审批门禁</div>
               <div className="sRowDesc">
-                OpenLife 会自动继承你在 Antigravity、Codex 和 Claude Code 环境中已配置的所有 MCP 服务器、Skills 与 Apps，无需在 OpenLife 内重复配置或代理授权。
+                Codex、Claude Code 仅作为推理与编码引擎运行，外部 Apps / MCP 已隔离。所有 GitHub、Gmail、Notion 读写均通过 OpenLife 独占管理并经审批门禁执行。
               </div>
             </div>
-            <span className="sPill info">原生可用</span>
+            <span className="sPill ok">已隔离</span>
           </div>
         </div>
       </div>
@@ -1442,11 +1837,17 @@ export function Settings() {
   const minQuota = quotaItems.length ? Math.min(...quotaItems.map((q) => q.remaining)) : null
   const usageBadge = minQuota !== null ? minQuota + '%' : state.usage?.today?.turns ? String(state.usage.today.turns) : ''
 
+  const connectedCount = [
+    Boolean(state.connectors?.github?.connected || state.settings.github),
+    Boolean(state.connectors?.gmail?.connected || state.settings.gmail?.email),
+    Boolean(state.connectors?.notion?.connected || state.settings.notion?.botId),
+  ].filter(Boolean).length
+
   const navItems = [
     { id: 'general', label: '通用与偏好', Icon: SlidersHorizontal },
     { id: 'assistants', label: '助手团队', Icon: Bot, badge: String(activeBotCount) },
     { id: 'usage', label: '用量与额度', Icon: BarChart3, badge: usageBadge },
-    { id: 'connections', label: '数据连接', Icon: Blocks, badge: state.settings.github ? '已连' : '' },
+    { id: 'connections', label: '数据连接', Icon: Blocks, badge: connectedCount ? `${connectedCount}/3` : '' },
     { id: 'system', label: '本机与恢复', Icon: Cpu, badge: `${readyChecks}/${ENGINE_CHECK_KEYS.length}` },
   ]
 
