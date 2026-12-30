@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>OpenLife</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f7f6f2;
+        --surface: #ffffff;
+        --ink: #1f2328;
+        --muted: #646a73;
+        --border: rgba(31, 35, 40, 0.1);
+        --accent: #0b6ef3;
+        --danger: #dc2626;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        user-select: none;
+      }
+      .card {
+        width: min(460px, 90vw);
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 32px 28px;
+        box-shadow: 0 14px 40px rgba(15, 23, 42, 0.06);
+        text-align: center;
+      }
+      .logo {
+        width: 60px;
+        height: 60px;
+        margin: 0 auto 16px;
+        display: block;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 20px;
+        font-weight: 600;
+      }
+      .status {
+        margin: 0;
+        font-size: 14px;
+        color: var(--muted);
+        line-height: 1.6;
+      }
+      .spinner {
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        border: 2.5px solid rgba(11, 110, 243, 0.18);
+        border-top-color: var(--accent);
+        margin: 22px auto 0;
+        animation: spin 0.8s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .hint {
+        display: none;
+        margin: 10px 0 0;
+        font-size: 12.5px;
+        color: var(--muted);
+        line-height: 1.6;
+      }
+      .error-box {
+        display: none;
+        margin-top: 18px;
+        padding: 12px 14px;
+        border-radius: 10px;
+        background: #fef2f2;
+        border: 1px solid #fecaca;
+        color: var(--danger);
+        font-size: 12.5px;
+        text-align: left;
+        white-space: pre-wrap;
+        word-break: break-word;
+        max-height: 150px;
+        overflow: auto;
+        user-select: text;
+      }
+      .actions {
+        display: none;
+        margin-top: 18px;
+        gap: 10px;
+        justify-content: center;
+        flex-wrap: wrap;
+      }
+      button {
+        appearance: none;
+        border: 1px solid var(--border);
+        background: #fff;
+        color: var(--ink);
+        padding: 8px 14px;
+        border-radius: 9px;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      button:hover {
+        filter: brightness(0.97);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <img class="logo" src="./assets/mark.svg" alt="OpenLife" />
+      <h1>OpenLife</h1>
+      <p id="status" class="status">正在启动本地工作台…</p>
+      <p id="hint" class="hint"></p>
+      <div id="spinner" class="spinner"></div>
+      <pre id="error" class="error-box"></pre>
+      <div id="actions" class="actions">
+        <button id="retry" class="primary">重试启动</button>
+        <button id="undo" style="display: none">恢复上一个稳定版本</button>
+        <button id="reset" style="display: none" title="恢复到安装包初始程序，完整保留所有个人数据">重置到初始版本</button>
+        <button id="logs">查看运行日志</button>
+      </div>
+    </main>
+    <script>
+      const statusEl = document.getElementById('status')
+      const hintEl = document.getElementById('hint')
+      const spinnerEl = document.getElementById('spinner')
+      const errorEl = document.getElementById('error')
+      const actionsEl = document.getElementById('actions')
+      const undoBtn = document.getElementById('undo')
+      const resetBtn = document.getElementById('reset')
+
+      function render(state) {
+        if (!state) return
+        statusEl.textContent = state.message || '正在启动本地工作台…'
+        if (state.error) {
+          spinnerEl.style.display = 'none'
+          hintEl.style.display = 'block'
+          hintEl.textContent = state.canRollback
+            ? '可以先重试启动；如果刚才调整过工作台功能，也可以恢复到上一个稳定版本（个人数据不会丢失）。'
+            : '请先重试启动；如仍无法恢复，可打开运行日志排查原因。'
+          errorEl.style.display = 'block'
+          errorEl.textContent = state.error
+          undoBtn.style.display = state.canRollback ? 'inline-block' : 'none'
+          resetBtn.style.display = state.canReset ? 'inline-block' : 'none'
+          actionsEl.style.display = 'flex'
+        } else {
+          spinnerEl.style.display = 'block'
+          hintEl.style.display = 'none'
+          errorEl.style.display = 'none'
+          undoBtn.style.display = 'none'
+          resetBtn.style.display = 'none'
+          actionsEl.style.display = 'none'
+        }
+      }
+
+      if (window.openlifeDesktop) {
+        window.openlifeDesktop.onBootState(render)
+        document.getElementById('retry').addEventListener('click', () => {
+          render({ message: '正在重新启动 OpenLife…' })
+          window.openlifeDesktop.retryStart()
+        })
+        undoBtn.addEventListener('click', () => {
+          window.openlifeDesktop.undoSource()
+        })
+        resetBtn.addEventListener('click', () => {
+          window.openlifeDesktop.resetRuntime()
+        })
+        document.getElementById('logs').addEventListener('click', () => {
+          window.openlifeDesktop.openLogs()
+        })
+      }
+    </script>
+  </body>
+</html>

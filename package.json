@@ -18,6 +18,7 @@
     "workbench",
     "local-first",
     "sqlite",
+    "electron",
     "codex",
     "claude-code",
     "self-editing"
@@ -28,7 +29,10 @@
   "scripts": {
     "build": "node build.mjs",
     "start": "node build.mjs && node supervisor.mjs",
-    "test": "node --test \"tests/*.test.mjs\""
+    "test": "node --test \"tests/*.test.mjs\"",
+    "desktop:dev": "node build.mjs && npm --prefix desktop run dev",
+    "desktop:pack": "node build.mjs && npm --prefix desktop run pack",
+    "desktop:dist": "node build.mjs && npm --prefix desktop run dist"
   },
   "dependencies": {
     "lucide-react": "^0.577.0",
