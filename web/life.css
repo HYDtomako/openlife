@@ -1582,3 +1582,337 @@
   color: #059669;
   flex-shrink: 0;
 }
+
+/* Life-Inspired Live Card Progress */
+.liveProgress {
+  margin: 12px 0 4px;
+  padding: 11px 14px 10px;
+  border-radius: 10px;
+  border: 1px solid #dbe6fb;
+  background: #f6f9ff;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.liveProgress.queued {
+  border-color: #e3e7ef;
+  background: #f8f9fc;
+}
+.liveProgress.coding,
+.liveProgress.checking {
+  border-color: #d6e2fc;
+  background: #f4f7ff;
+}
+.liveProgressHead {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.liveDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--tone, #295ede);
+  position: relative;
+}
+.liveDot.active {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone, #295ede) 20%, transparent);
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+.liveDot.queued {
+  background: #8a95a8;
+  box-shadow: 0 0 0 3px rgba(138, 149, 168, 0.16);
+}
+@keyframes livePulse {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--tone, #295ede) 24%, transparent);
+  }
+  50% {
+    opacity: 0.72;
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--tone, #295ede) 10%, transparent);
+  }
+}
+.liveStageText {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow: hidden;
+}
+.liveLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1c2f58;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.liveProgress.queued .liveLabel {
+  color: #4b5568;
+}
+.liveDetail {
+  font-size: 12px;
+  color: #61718f;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.liveHeadEnd {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.liveElapsed {
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  color: #4d628c;
+  background: rgba(41, 94, 222, 0.08);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.liveProgress.queued .liveElapsed {
+  color: #636d7f;
+  background: rgba(99, 109, 127, 0.09);
+}
+.liveTrailToggle {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #5b6d8f;
+  background: transparent;
+  gap: 3px;
+}
+.liveTrailToggle:hover:not(:disabled) {
+  background: rgba(41, 94, 222, 0.08);
+  color: #1f3c7a;
+}
+.liveTrailToggle svg {
+  width: 13px;
+  height: 13px;
+}
+.waitingBar.liveBar {
+  height: 2px;
+  margin: 0;
+  background: rgba(41, 94, 222, 0.12);
+}
+.liveProgress.queued .waitingBar.liveBar {
+  background: rgba(114, 126, 148, 0.16);
+}
+.liveProgress.queued .waitingBar.liveBar span {
+  background: #8a95a8;
+  width: 18%;
+}
+.liveTrail {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 2px;
+}
+.liveSteps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.liveStep {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #647189;
+  min-width: 0;
+}
+.liveStep.current {
+  color: #213763;
+  font-weight: 550;
+}
+.liveStepMark {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #5b87d6;
+  transform: translateY(1px);
+}
+.liveStepMark i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--tone, #295ede);
+  display: block;
+}
+.liveStepText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  overflow: hidden;
+}
+.liveStepText > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.liveStepDetail {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: #7c889e;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.liveStepTime {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #8894aa;
+}
+.liveMoreBtn {
+  align-self: flex-start;
+  padding: 1px 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #4668ab;
+  border-radius: 5px;
+}
+.liveMoreBtn:hover:not(:disabled) {
+  background: rgba(41, 94, 222, 0.08);
+  color: #1f4496;
+}
+.sessionLive {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 2px 0;
+  font-size: 12px;
+  color: #36579d;
+  min-width: 0;
+}
+.sessionLive i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #295ede;
+  flex-shrink: 0;
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+.sessionLive span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 3-State Life Sidebar Polish */
+.sidebarSection + .sidebarSection {
+  margin-top: 2px;
+}
+.sectionTitle.your-turn {
+  color: #364152;
+}
+.sectionTitle.working {
+  color: #295ede;
+}
+.sectionTitle.idle {
+  color: #7c8698;
+}
+.sectionPulseDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #295ede;
+  flex-shrink: 0;
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+.sessionFlagWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.sessionWorkingDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #295ede;
+  flex-shrink: 0;
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+.flagPulseDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+  margin-right: 5px;
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+.sessionTitle .flag {
+  align-items: center;
+  gap: 5px;
+  min-width: 64px;
+  padding: 2px 10px;
+}
+.flagCount {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tone) 15%, transparent);
+  text-align: center;
+}
+.sessionRow .subject.compact span {
+  -webkit-line-clamp: 1;
+}
+.sidebarSection.idle .sessionRow.idle:not(.chosen) {
+  background: #fcfdfe;
+}
+.sidebarSection.idle .sessionRow.idle:not(.chosen):hover {
+  background: #f1f5fa;
+}
+.sidebarSection.idle .sessionRow.idle .sessionTitle strong {
+  color: #2d3440;
+}
+
+/* Async Background Coding Card Badge */
+.asyncCodingBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #1d4ed8;
+  background: #e8f0ff;
+  border: 1px solid #cddffd;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .liveDetail,
+  .liveStepDetail {
+    display: none;
+  }
+}

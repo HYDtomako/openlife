@@ -16,6 +16,7 @@ if (args[0] === 'models') {
     console.log('claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)')
   }
 } else if (args[0] === 'app-server') {
+  if (mode === 'flags') appendFileSync(log, JSON.stringify(args) + '\n')
   let selected
   for await (const line of createInterface({ input: process.stdin })) {
     const { id, method, params } = JSON.parse(line)
@@ -34,6 +35,7 @@ if (args[0] === 'models') {
     }
   }
 } else {
+  if (mode === 'flags' && engine === 'codex') appendFileSync(log, JSON.stringify(args) + '\n')
   for await (const line of createInterface({ input: process.stdin })) {
     if (!line.trim()) continue
     if (engine === 'antigravity') {
@@ -41,6 +43,19 @@ if (args[0] === 'models') {
         console.error('error: invalid model selection (--model "x")\nAvailable models:\n' + 'raw list\n'.repeat(400))
         process.exitCode = 1
         break
+      }
+      if (mode === 'flags') appendFileSync(log, JSON.stringify(args) + '\n')
+      if (mode === 'denied') {
+        send({
+          event: 'result',
+          result: {
+            conversation_id: 'agy',
+            status: 'SUCCESS',
+            response: '',
+            denied_actions: [{ action: 'mcp', display_name: 'McpTool' }],
+          },
+        })
+        continue
       }
       const delta = (step_type, text_delta) => send({ event: 'step_update', step_update: { step_type, text_delta } })
       delta('tool', 'ignore tool output')

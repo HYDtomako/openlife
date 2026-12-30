@@ -219,76 +219,137 @@ export function roleLabel(bot) {
     .replace(/^(你是|负责)/, '')
     .trim()
 }
+const ACTION_TONE_RANK = {
+  attention: 0,
+  question: 1,
+  read: 2,
+  rec: 3,
+}
+
+function runningStageFallback(card) {
+  if (!card) return ''
+  if (card.type === 'app_edit' || card.asyncCoding) return '后台源码开发中…'
+  if (card.state === 'queued') return '排队等待中…'
+  if (card.state === 'sending') return '正在执行外部操作…'
+  return '正在处理中…'
+}
+
 export function Sidebar({ active }) {
-  const { state, go, focusCard, show } = useApp()
+  const { state, liveMap, go, focusCard, show } = useApp()
   const groups = state.bots
     .filter((b) => !b.paused)
     .map((b) => {
       const cards = state.cards.filter((c) => c.bot === b.id).reverse()
-      const pending = cards
-        .filter(isOpen)
-        .sort(
-          (a, b) =>
-            Number(!!b.pinned) - Number(!!a.pinned) ||
-            (a.group && a.group === b.group ? a.position - b.position : 0),
-        )
-      const running = cards.filter(isVisibleActive)
+      const pending = cards.filter(isOpen)
       const recs = cards.filter((c) => c.state === 'suggested' && !(c.until > Date.now()))
-      const color = pending.some((c) => tone(c) === 'attention')
+      const actionable = [...pending, ...recs].sort(
+        (a, bCard) =>
+          Number(!!bCard.pinned) - Number(!!a.pinned) ||
+          (ACTION_TONE_RANK[tone(a)] ?? 9) - (ACTION_TONE_RANK[tone(bCard)] ?? 9) ||
+          (a.group && a.group === bCard.group ? a.position - bCard.position : 0),
+      )
+      const running = cards.filter(isVisibleActive)
+      const firstRunning = running[0]
+      const sseLive = firstRunning ? liveMap?.[firstRunning.id] : null
+      const cardLive = firstRunning?.live || null
+      const activeLive =
+        sseLive && cardLive
+          ? (sseLive.updatedAt || 0) >= (cardLive.updatedAt || 0)
+            ? sseLive
+            : cardLive
+          : sseLive || cardLive
+      const liveLabel = activeLive?.label || runningStageFallback(firstRunning)
+      const color = actionable.some((c) => tone(c) === 'attention')
         ? 'attention'
-        : pending.some((c) => tone(c) === 'question')
+        : actionable.some((c) => tone(c) === 'question')
           ? 'question'
-          : running.length
-            ? 'working'
-            : pending.length
-              ? 'read'
-              : recs.length
-                ? 'rec'
+          : actionable.some((c) => tone(c) === 'read')
+            ? 'read'
+            : actionable.some((c) => tone(c) === 'rec')
+              ? 'rec'
+              : running.length
+                ? 'working'
                 : 'muted'
       return {
         b,
         recent: cards
           .filter((c) => c.state === 'done' && !c.starter && !c.child && !c.quiet)
-          .sort((a, b) => b.updated - a.updated),
+          .sort((a, bCard) => bCard.updated - a.updated),
         next: state.jobs
           .filter((j) => !j.background && j.enabled && j.next && j.bot === b.id)
-          .sort((a, b) => a.next - b.next)[0],
-        items: [...pending, ...running, ...recs],
+          .sort((a, bJob) => a.next - bJob.next)[0],
+        actionable,
+        running,
         color,
-        working: !!running.length,
-        pending: pending.length,
+        working: running.length > 0,
+        activeLive,
+        liveLabel,
       }
     })
-  function session(g) {
-    const { b, items, color, working, recent, next } = g
-    const subjects = items.slice(0, 4)
-    const previous = subjects.length || next ? [] : recent.slice(0, 1)
+
+  function session(g, bucket) {
+    const { b, actionable, running, color, working, activeLive, liveLabel, recent, next } = g
+    const isYourTurn = bucket === 'your-turn'
+    const isWorking = bucket === 'working'
+    const subjects = isYourTurn ? actionable.slice(0, 3) : isWorking ? running.slice(0, 2) : []
+    const extraCount = isYourTurn
+      ? Math.max(0, actionable.length - subjects.length)
+      : isWorking
+        ? Math.max(0, running.length - subjects.length)
+        : 0
+    const previous = !isYourTurn && !isWorking && !next ? recent.slice(0, 1) : []
     const engine = b.engine === 'antigravity' ? 'Antigravity' : b.engine === 'codex' ? 'Codex' : 'Claude Code'
+    const flagLabel = {
+      attention: '待确认',
+      question: '待回复',
+      working: '工作中',
+      read: '待阅读',
+      muted: '待命',
+      rec: '新建议',
+    }[color]
+
     return (
-      <div key={b.id} className={'sessionRow ' + color + (b.id === active ? ' chosen' : '')}>
+      <div
+        key={b.id}
+        className={
+          'sessionRow ' +
+          color +
+          (bucket === 'idle' ? ' idle' : '') +
+          (b.id === active ? ' chosen' : '')
+        }
+      >
         <button className="sessionTitle" onClick={() => go('bot/' + b.id)}>
           <strong>{b.name}</strong>
           <small title={b.role}>{roleLabel(b) || engine}</small>
-          <span className={'flag ' + color}>
-            {
-              {
-                attention: '待确认',
-                question: '待回复',
-                working: '工作中',
-                read: '待阅读',
-                muted: '空闲',
-                rec: '新建议',
-              }[color]
-            }
+          <span className="sessionFlagWrap">
+            {isYourTurn && working && (
+              <i
+                className="sessionWorkingDot"
+                title={liveLabel || '正在后台工作'}
+                aria-label="同时有后台任务进行中"
+              />
+            )}
+            <span className={'flag ' + color}>
+              {isWorking && <i className="flagPulseDot" aria-hidden="true" />}
+              {flagLabel}
+              {isYourTurn && actionable.length > 0 && <em className="flagCount">{actionable.length}</em>}
+            </span>
           </span>
         </button>
+
         {subjects.map((c) => (
-          <button className={'subject ' + tone(c)} key={c.id} onClick={() => focusCard(c)}>
+          <button
+            className={'subject compact ' + tone(c)}
+            key={c.id}
+            title={c.title}
+            onClick={() => focusCard(c)}
+          >
             <i />
             <span>{c.title}</span>
           </button>
         ))}
-        {!subjects.length && next && (
+
+        {!isYourTurn && !isWorking && next && (
           <button className="subject upcoming" onClick={() => show('job', next)}>
             <i />
             <span>{next.title}</span>
@@ -297,6 +358,7 @@ export function Sidebar({ active }) {
             </time>
           </button>
         )}
+
         {previous.map((c) => (
           <button
             key={c.id}
@@ -309,47 +371,58 @@ export function Sidebar({ active }) {
             <time>{relative(c.updated || c.created)}</time>
           </button>
         ))}
-        {!previous.length && !next && !subjects.length && (
+
+        {!previous.length && !next && !subjects.length && !working && (
           <button className="subject past" onClick={() => go('bot/' + b.id)}>
             <i />
             <span>{b.id === 'assistant' ? '告诉我你想做什么' : '直接向我交代事情'}</span>
           </button>
         )}
+
         {working && (
-          <div className="waitingBar">
-            <span />
-          </div>
+          <>
+            <div className="sessionLive" title={activeLive?.detail || liveLabel}>
+              <i aria-hidden="true" />
+              <span>{liveLabel}</span>
+            </div>
+            <div className="waitingBar">
+              <span />
+            </div>
+          </>
         )}
-        {items.length > 4 && (
+
+        {extraCount > 0 && (
           <button className="moreItems" onClick={() => go('bot/' + b.id)}>
-            还有 {items.length - 4} 项
+            还有 {extraCount} 项
           </button>
         )}
       </div>
     )
   }
-  const waiting = groups.filter((g) => g.pending)
-  const busy = groups.filter((g) => !g.pending && g.working)
-  const rest = groups
-    .filter((g) => !g.pending && !g.working)
-    .toSorted((a, b) => b.items.length - a.items.length)
-  function section(title, list) {
+
+  const yourTurn = groups.filter((g) => g.actionable.length > 0)
+  const working = groups.filter((g) => g.actionable.length === 0 && g.working)
+  const idle = groups.filter((g) => g.actionable.length === 0 && !g.working)
+
+  function section(bucket, title, list) {
     if (!list.length) return null
     return (
-      <>
-        <div className="sectionTitle">
+      <section className={'sidebarSection ' + bucket} data-section={bucket} aria-label={title}>
+        <div className={'sectionTitle ' + bucket}>
+          {bucket === 'working' && <i className="sectionPulseDot" aria-hidden="true" />}
           {title}
           <span>{list.length}</span>
         </div>
-        {list.map(session)}
-      </>
+        {list.map((g) => session(g, bucket))}
+      </section>
     )
   }
+
   return (
     <aside className="sessionBar">
-      {section('轮到你', waiting)}
-      {section('正在工作', busy)}
-      {section(busy.length || waiting.length ? '其他助手' : '全部助手', rest)}
+      {section('your-turn', '轮到你了', yourTurn)}
+      {section('working', '正在干活', working)}
+      {section('idle', '待命中', idle)}
     </aside>
   )
 }

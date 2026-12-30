@@ -1,4 +1,4 @@
-import { closeConversations } from './lib/conversation.mjs'
+import { closeConversation, closeConversations } from './lib/conversation.mjs'
 import { sessionView, resetSession } from './lib/continuity.mjs'
 import { migrateLegacyMemory, memorySnapshot } from './lib/memory.mjs'
 import {
@@ -58,8 +58,20 @@ import {
   refreshCodexQuota,
   usageSummary,
 } from './lib/engines.mjs'
+import { listEngineModels, validateEngineModel } from './lib/engine-model.mjs'
+import { testHelperApi, routeRequestFast } from './lib/helper-api.mjs'
 import { onActivity, inbox } from './lib/store.mjs'
-import { enqueue, stopCard, recover, supplement } from './lib/agent.mjs'
+import {
+  enqueue,
+  stopCard,
+  recover,
+  supplement,
+  dispatchAsyncDevelop,
+  getLiveProgress,
+  allLiveProgress,
+  getLiveRevision,
+  onLiveProgress,
+} from './lib/agent.mjs'
 import * as github from './lib/github.mjs'
 import * as gmail from './lib/gmail.mjs'
 import * as notion from './lib/notion.mjs'
@@ -70,7 +82,104 @@ import {
   connectorStatus,
 } from './lib/syncruns.mjs'
 
-process.once('exit', closeConversations)
+const sseClients = new Set()
+let sseHeartbeatTimer = null
+let sseRevisionTimer = null
+let lastBroadcastRevision = revision
+
+function writeSse(res, event, data) {
+  try {
+    if (res.writableEnded || res.destroyed) return false
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function broadcastSse(event, data) {
+  if (!sseClients.size) return
+  for (const client of [...sseClients]) {
+    if (!writeSse(client, event, data)) {
+      sseClients.delete(client)
+      try {
+        client.end()
+      } catch {}
+    }
+  }
+  if (!sseClients.size) stopSseTimers()
+}
+
+function broadcastStateIfChanged(force = false) {
+  if (!sseClients.size) {
+    lastBroadcastRevision = revision
+    return
+  }
+  if (!force && revision === lastBroadcastRevision) return
+  lastBroadcastRevision = revision
+  broadcastSse('state', { revision, ts: Date.now() })
+}
+
+function ensureSseTimers() {
+  if (!sseHeartbeatTimer) {
+    sseHeartbeatTimer = setInterval(() => {
+      if (!sseClients.size) return stopSseTimers()
+      const line = `: ping ${Date.now()}\n\n`
+      for (const client of [...sseClients]) {
+        try {
+          if (client.writableEnded || client.destroyed) sseClients.delete(client)
+          else client.write(line)
+        } catch {
+          sseClients.delete(client)
+        }
+      }
+      if (!sseClients.size) stopSseTimers()
+    }, 20000)
+    sseHeartbeatTimer.unref()
+  }
+  if (!sseRevisionTimer) {
+    sseRevisionTimer = setInterval(() => {
+      if (!sseClients.size) return stopSseTimers()
+      broadcastStateIfChanged(false)
+    }, 250)
+    sseRevisionTimer.unref()
+  }
+}
+
+function stopSseTimers() {
+  if (sseHeartbeatTimer) {
+    clearInterval(sseHeartbeatTimer)
+    sseHeartbeatTimer = null
+  }
+  if (sseRevisionTimer) {
+    clearInterval(sseRevisionTimer)
+    sseRevisionTimer = null
+  }
+}
+
+function closeSseClients() {
+  stopSseTimers()
+  for (const client of [...sseClients]) {
+    try {
+      client.end()
+    } catch {}
+  }
+  sseClients.clear()
+}
+
+onLiveProgress((evt) => {
+  if (!evt || !sseClients.size) return
+  if (evt.type === 'progress') {
+    broadcastSse('progress', { cardId: evt.cardId, bot: evt.bot, live: evt.live })
+  } else if (evt.type === 'state') {
+    broadcastStateIfChanged(true)
+  }
+})
+
+process.once('exit', () => {
+  closeSseClients()
+  closeConversations()
+})
 const port = Number(process.env.OPENLIFE_PORT || 4317)
 const token = randomUUID()
 const instance = randomUUID()
@@ -111,10 +220,14 @@ function snapshot() {
   data.extensions = extensionSnapshot()
   data.memory = memorySnapshot()
   data.release = all('releases').at(-1)?.title
-  data.cards = data.cards.map(({ files, photo, ...c }) => ({
-    ...c,
-    attachments: files?.map((f) => f.name),
-  }))
+  data.cards = data.cards.map(({ files, photo, ...c }) => {
+    const live = c.state === 'running' ? getLiveProgress(c.id) : null
+    return {
+      ...c,
+      attachments: files?.map((f) => f.name),
+      ...(live ? { live } : {}),
+    }
+  })
   const prefs = settings()
   const connectors = {
     github: {
@@ -217,6 +330,17 @@ function changeCard({ id, op, text, outcome, time, until, files, photo, bot }) {
   }
   if (op === 'retry') {
     check(c.state === 'error' || c.state === 'cancelled', '任务已重新运行')
+    if (c.asyncCoding) {
+      const botObj = requireItem('bots', c.bot)
+      const parentObj = c.parent ? get('cards', c.parent) : c
+      const dispatched = dispatchAsyncDevelop(botObj, parentObj, {
+        task: c.request,
+        request: c.request,
+        surface: c.surface || 'full',
+        title: c.title,
+      })
+      return finish('已重新启动后台开发', { child: dispatched.cardId })
+    }
     const child = enqueue({
       bot: c.bot,
       request: c.request,
@@ -797,6 +921,43 @@ async function act({ type, data = {} }) {
     put('settings', { ...cur, notion: nextNotion })
     return { notion: nextNotion }
   }
+  if (type === 'testHelperApi') return testHelperApi(data)
+  if (type === 'route') return routeRequestFast(data?.text, all('bots'))
+  if (type === 'bot') {
+    const payload = data && typeof data === 'object' ? { ...data } : {}
+    let warning = ''
+    const requestedModel = typeof payload.model === 'string' ? payload.model.trim() : ''
+    if (requestedModel && ['codex', 'antigravity', 'claude'].includes(payload.engine)) {
+      const valid = await validateEngineModel(payload.engine, requestedModel)
+      if (!valid?.ok) {
+        const err = new Error(valid?.error || '所选模型不可用，请重新选择')
+        err.httpStatus = 400
+        err.payload = {
+          error: valid?.error || '所选模型不可用，请重新选择',
+          models: valid?.models || [],
+        }
+        throw err
+      }
+      payload.model = valid.model ?? requestedModel
+      if (valid.warning) warning = valid.warning
+    }
+    const saved = transaction(() => {
+      const prevBot = payload?.id ? get('bots', payload.id) : null
+      const result = manage('bot', payload)
+      check(result, '操作不可用')
+      if (
+        prevBot &&
+        (Boolean(result?.inheritEngineTools) !== Boolean(prevBot.inheritEngineTools) ||
+          (result?.effort || '') !== (prevBot.effort || '') ||
+          (result?.engine || '') !== (prevBot.engine || '') ||
+          (result?.model || '') !== (prevBot.model || ''))
+      ) {
+        closeConversation(result.id)
+      }
+      return result
+    })
+    return warning ? { ...saved, warning } : saved
+  }
   if (type === 'extSync') return syncExtension(data.id)
   if (type === 'extPin') return setExtensionPin(data.id, !!data.pin)
   if (type === 'grantAccess') return grantAccessCard(data)
@@ -853,10 +1014,10 @@ async function act({ type, data = {} }) {
         jobId: job.id,
       })
     }
-    const prevInherit = type === 'settings' ? settings()?.inheritEngineTools !== false : null
+    const prevInherit = type === 'settings' ? settings()?.inheritEngineTools === true : null
     const result = manage(type, data)
     check(result, '操作不可用')
-    if (type === 'settings' && (settings()?.inheritEngineTools !== false) !== prevInherit) {
+    if (type === 'settings' && (settings()?.inheritEngineTools === true) !== prevInherit) {
       closeConversations()
     }
     return result
@@ -957,8 +1118,45 @@ const server = createServer(async (req, res) => {
         return htmlPage('Gmail 授权未完成', String(err?.message || '请返回 OpenLife 重新发起授权'), false)
       }
     }
+    const parsedUrl = new URL(req.url, origin)
+    if (req.method === 'GET' && parsedUrl.pathname === '/api/events') {
+      const sseToken = req.headers['x-openlife'] || parsedUrl.searchParams.get('token') || ''
+      check(sseToken === token, '服务已重新启动，请刷新页面')
+      check(sseClients.size < 32, '实时连接数已达上限，请关闭多余标签页')
+      req.socket?.setTimeout?.(0)
+      res.writeHead(200, {
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'no-referrer',
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      })
+      res.flushHeaders?.()
+      sseClients.add(res)
+      lastBroadcastRevision = revision
+      ensureSseTimers()
+      const cleanup = () => {
+        if (!sseClients.delete(res)) return
+        if (!sseClients.size) stopSseTimers()
+      }
+      req.on('close', cleanup)
+      res.on('close', cleanup)
+      res.on('error', cleanup)
+      writeSse(res, 'ready', { revision, live: allLiveProgress(), ts: Date.now() })
+      return
+    }
     check(req.headers['x-openlife'] === token, '服务已重新启动，请刷新页面')
-    if (req.method === 'GET' && req.url === '/api') {
+    if (req.method === 'GET' && parsedUrl.pathname === '/api/models') {
+      const engine = (parsedUrl.searchParams.get('engine') || '').trim()
+      check(['codex', 'antigravity', 'claude'].includes(engine), '请选择有效引擎（codex / antigravity / claude）')
+      const refresh =
+        parsedUrl.searchParams.get('refresh') === '1' || parsedUrl.searchParams.get('refresh') === 'true'
+      const modelsResult = await listEngineModels(engine, { refresh })
+      return json(res, modelsResult)
+    }
+    if (req.method === 'GET' && (parsedUrl.pathname === '/api' || parsedUrl.pathname === '/api/state')) {
       const login = github.loginStatus()
       const gmailAuth = gmail.authStatus()
       const agy = agySnapshot()
@@ -966,6 +1164,7 @@ const server = createServer(async (req, res) => {
         '"' +
         [
           revision,
+          getLiveRevision(),
           login.status,
           Boolean(login.code),
           gmailAuth.status,
@@ -1001,6 +1200,7 @@ const server = createServer(async (req, res) => {
       await checkIdle()
       ready = false
       clearInterval(interval)
+      closeSseClients()
       json(res, { stopping: true })
       server.close(() => process.exit(0))
       return
@@ -1020,6 +1220,7 @@ const server = createServer(async (req, res) => {
           ready = false
           clearInterval(interval)
           const shutdown = () => {
+            closeSseClients()
             server.close(() => process.exit(75))
             setTimeout(() => process.exit(75), 1500).unref()
           }
@@ -1027,15 +1228,32 @@ const server = createServer(async (req, res) => {
           if (res.destroyed) shutdown()
           return json(res, { result: { ...result, instance } })
         }
+        broadcastStateIfChanged(false)
         return json(res, { result, state: snapshot() })
       } finally {
         if (!restart) updating = false
       }
     }
     const result = await act(payload)
-    json(res, { result, state: snapshot() })
+    broadcastStateIfChanged(false)
+    json(res, {
+      result,
+      ...(result && typeof result === 'object' && result.warning ? { warning: result.warning } : {}),
+      state: snapshot(),
+    })
   } catch (error) {
-    json(res, { error: redactSecrets(error?.message || '请求失败') }, 400)
+    if (error?.payload && typeof error.payload === 'object') {
+      json(
+        res,
+        {
+          ...error.payload,
+          error: redactSecrets(error.payload.error || error.message || '请求失败'),
+        },
+        error.httpStatus || 400,
+      )
+    } else {
+      json(res, { error: redactSecrets(error?.message || '请求失败') }, 400)
+    }
   } finally {
     if (write) requests--
   }

@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowUpRight,
   BarChart3,
   Blocks,
   Bot,
+  CheckCircle2,
   ChevronRight,
   Cpu,
   ExternalLink,
@@ -28,13 +30,21 @@ import {
   Target,
   Terminal,
   Trash2,
+  Zap,
 } from 'lucide-react'
-import { Avatar, icons, useApp, clock, dateText, relative } from './ui'
+import { Avatar, icons, useApp, clock, dateText, relative, token } from './ui'
 
 const ENGINE_LABELS = {
   codex: 'Codex',
   claude: 'Claude Code',
   antigravity: 'Antigravity',
+}
+
+const EFFORT_LABELS = {
+  '': '自动',
+  low: '低',
+  medium: '中',
+  high: '高',
 }
 
 const ENGINE_CHECK_KEYS = ['antigravity', 'codex', 'claude', 'gh']
@@ -282,14 +292,71 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
   const [engine, setEngine] = useState(defaultEngine)
   const [model, setModel] = useState(bot?.model || '')
   const [effort, setEffort] = useState(bot?.effort || '')
+  const [coderEffort, setCoderEffort] = useState(bot?.coderEffort || '')
+  const [inheritEngineTools, setInheritEngineTools] = useState(!!bot?.inheritEngineTools)
   const [github, setGithub] = useState(!!bot?.github)
   const [gmail, setGmail] = useState(!!bot?.gmail)
   const [notion, setNotion] = useState(!!bot?.notion)
   const [proactive, setProactive] = useState(bot ? bot.proactive !== false : true)
   const [checkinCadence, setCheckinCadence] = useState(bot?.checkinCadence || '2d')
   const [saving, setSaving] = useState(false)
+  const [modelCatalog, setModelCatalog] = useState({ engine: '', models: [], source: '', error: '' })
+  const [modelsLoading, setModelsLoading] = useState(false)
+  const [modelError, setModelError] = useState('')
+  const modelListId = useId()
+  const modelFetchSeq = useRef(0)
 
   const botMemories = bot?.id ? state.memory?.bots?.[bot.id] || [] : []
+  const globalCoderEffort = ['low', 'medium', 'high'].includes(state.settings?.coderEffort)
+    ? state.settings.coderEffort
+    : 'high'
+  const globalInheritEngineTools = state.settings?.inheritEngineTools === true
+
+  async function fetchEngineModels(targetEngine, refresh = false) {
+    if (!targetEngine || token === 'preview') return
+    const seq = ++modelFetchSeq.current
+    setModelsLoading(true)
+    try {
+      const url = `/api/models?engine=${encodeURIComponent(targetEngine)}${refresh ? '&refresh=1' : ''}`
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { 'X-OpenLife': token },
+      })
+      const raw = await res.json().catch(() => ({}))
+      if (seq !== modelFetchSeq.current) return
+      if (!res.ok) {
+        setModelCatalog({
+          engine: targetEngine,
+          models: [],
+          source: 'unavailable',
+          error: raw?.error || '未能获取模型列表',
+        })
+        return
+      }
+      const models = Array.isArray(raw?.models) ? raw.models : []
+      const source = raw?.source || (models.length ? 'live' : 'unavailable')
+      setModelCatalog({
+        engine: targetEngine,
+        models,
+        source,
+        error: raw?.error || '',
+      })
+    } catch (err) {
+      if (seq !== modelFetchSeq.current) return
+      setModelCatalog({
+        engine: targetEngine,
+        models: [],
+        source: 'unavailable',
+        error: err?.message || '未能在线读取模型列表',
+      })
+    } finally {
+      if (seq === modelFetchSeq.current) setModelsLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void fetchEngineModels(engine, false)
+  }, [engine])
 
   const dirty = creating
     ? Boolean(name.trim() || role.trim())
@@ -299,6 +366,8 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
       engine !== (bot.engine || 'codex') ||
       model !== (bot.model || '') ||
       effort !== (bot.effort || '') ||
+      coderEffort !== (bot.coderEffort || '') ||
+      inheritEngineTools !== !!bot.inheritEngineTools ||
       github !== !!bot.github ||
       gmail !== !!bot.gmail ||
       notion !== !!bot.notion ||
@@ -309,33 +378,74 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
     if (nextEngine === engine) return
     setEngine(nextEngine)
     setModel(!creating && bot?.engine === nextEngine ? bot.model || '' : '')
-    setEffort(!creating && bot?.engine === nextEngine ? bot.effort || '' : '')
+    setModelError('')
   }
 
   async function save(e) {
     e?.preventDefault()
     if (!name.trim() || !role.trim()) return toast('请填写助手名称和职责')
     setSaving(true)
-    const result = await act('bot', {
-      ...(bot?.id ? { id: bot.id } : {}),
-      icon,
-      name: name.trim(),
-      role: role.trim(),
-      engine,
-      model: model.trim(),
-      effort,
-      github,
-      gmail,
-      notion,
-      proactive,
-      checkinCadence,
-    })
+    setModelError('')
+    let saveErr = ''
+    let saveWarn = ''
+    const result = await act(
+      'bot',
+      {
+        ...(bot?.id ? { id: bot.id } : {}),
+        icon,
+        name: name.trim(),
+        role: role.trim(),
+        engine,
+        model: model.trim(),
+        effort,
+        coderEffort,
+        inheritEngineTools,
+        github,
+        gmail,
+        notion,
+        proactive,
+        checkinCadence,
+      },
+      {
+        silent: true,
+        onError: (err) => {
+          saveErr = err?.message || '保存失败'
+        },
+        onWarning: (w) => {
+          saveWarn = w
+        },
+      },
+    )
     setSaving(false)
+    if (!result && saveErr) {
+      if (/模型|model|不支持/i.test(saveErr)) {
+        setModelError(saveErr)
+      } else {
+        toast(saveErr)
+      }
+      return
+    }
     if (result) {
-      toast(creating ? '已创建助手「' + name.trim() + '」' : '已保存 ' + name.trim())
+      if (result.model !== undefined && result.model !== model) {
+        setModel(result.model || '')
+      }
+      if (saveWarn) {
+        toast(saveWarn)
+      } else {
+        toast(creating ? '已创建助手「' + name.trim() + '」' : '已保存 ' + name.trim())
+      }
       if (creating || !embedded) onBack?.()
     }
   }
+
+  const catalogModels = modelCatalog.engine === engine ? modelCatalog.models : []
+  const modelStatusHint = modelsLoading
+    ? '正在获取可用模型…'
+    : modelCatalog.engine === engine && modelCatalog.source === 'live' && catalogModels.length > 0
+      ? `已获取 ${catalogModels.length} 个可用模型`
+      : modelCatalog.engine === engine && modelCatalog.source === 'preset' && catalogModels.length > 0
+        ? `常用预设（${catalogModels.length} 个）`
+        : '暂未能在线读取，可手填'
 
   async function togglePause() {
     if (!bot?.id || bot.id === 'assistant') return
@@ -464,45 +574,147 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
               <label className="sFieldLabel" htmlFor="bot-model">
                 指定模型
               </label>
-              <span className="sGroupHint">选填 · 留空使用引擎默认模型</span>
+              <div className="sModelHeadTools">
+                <span
+                  className={
+                    'sGroupHint sModelStatus ' +
+                    (modelsLoading
+                      ? 'loading'
+                      : modelCatalog.engine === engine && modelCatalog.source === 'live' && catalogModels.length > 0
+                        ? 'live'
+                        : '')
+                  }
+                  title={modelCatalog.error || modelStatusHint}
+                >
+                  {modelStatusHint}
+                </span>
+                <button
+                  type="button"
+                  className="sBtn subtle sModelRefresh"
+                  disabled={modelsLoading}
+                  onClick={() => fetchEngineModels(engine, true)}
+                >
+                  <RefreshCw size={12} className={modelsLoading ? 'spin' : ''} />
+                  刷新列表
+                </button>
+              </div>
             </div>
             <input
               id="bot-model"
-              className="sInput"
+              className={'sInput' + (modelError ? ' error' : '')}
+              list={modelListId}
               value={model}
               maxLength={120}
-              placeholder="直接输入该引擎支持的模型名称，留空则自动默认"
-              onChange={(e) => setModel(e.target.value)}
+              aria-invalid={modelError ? 'true' : undefined}
+              placeholder="选择下方可用模型或手动输入自定义模型 ID，留空则使用引擎默认"
+              onChange={(e) => {
+                setModel(e.target.value)
+                if (modelError) setModelError('')
+              }}
             />
+            {catalogModels.length > 0 && (
+              <datalist id={modelListId}>
+                {catalogModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.displayName && m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id}
+                  </option>
+                ))}
+              </datalist>
+            )}
+            <div className="sModelChips" role="group" aria-label="快速选择模型">
+              <button
+                type="button"
+                className={'sModelChip' + (!model.trim() ? ' on' : '')}
+                onClick={() => {
+                  setModel('')
+                  if (modelError) setModelError('')
+                }}
+              >
+                引擎默认
+              </button>
+              {catalogModels.map((m) => {
+                const selected =
+                  model.trim() === m.id || (Boolean(m.displayName) && model.trim() === m.displayName)
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={'sModelChip' + (selected ? ' on' : '')}
+                    title={m.displayName && m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id}
+                    onClick={() => {
+                      setModel(m.id)
+                      if (modelError) setModelError('')
+                    }}
+                  >
+                    <span>{m.displayName || m.id}</span>
+                    {m.isDefault && <em className="sModelChipBadge">默认</em>}
+                  </button>
+                )
+              })}
+            </div>
+            {modelError && (
+              <div className="sFieldError" role="alert">
+                <AlertCircle size={14} />
+                <span>{modelError}</span>
+              </div>
+            )}
           </div>
 
-          {engine === 'codex' && (
-            <div className="sRow">
-              <div className="sRowMain">
-                <div className="sRowTitle">思考强度</div>
-                <div className="sRowDesc">日常助理选轻量更快，写代码和复杂任务选均衡或深度</div>
-              </div>
-              <div className="sSegment" role="radiogroup" aria-label="思考强度">
-                {[
-                  { value: '', label: '默认' },
-                  { value: 'low', label: '轻量' },
-                  { value: 'medium', label: '均衡' },
-                  { value: 'high', label: '深度' },
-                ].map((opt) => (
-                  <button
-                    key={opt.value || 'default'}
-                    type="button"
-                    role="radio"
-                    aria-checked={effort === opt.value}
-                    className={effort === opt.value ? 'on' : ''}
-                    onClick={() => setEffort(opt.value)}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+          <div className="sRow">
+            <div className="sRowMain">
+              <div className="sRowTitle">日常思考强度</div>
+              <div className="sRowDesc">
+                适用于 Codex、Claude Code 与 Antigravity；「自动」在日常对话采用均衡强度，后台定时任务自动切至低强度省配额
               </div>
             </div>
-          )}
+            <div className="sSegment" role="radiogroup" aria-label="日常思考强度">
+              {[
+                { value: '', label: '自动' },
+                { value: 'low', label: '低' },
+                { value: 'medium', label: '中' },
+                { value: 'high', label: '高' },
+              ].map((opt) => (
+                <button
+                  key={opt.value || 'auto'}
+                  type="button"
+                  role="radio"
+                  aria-checked={effort === opt.value}
+                  className={effort === opt.value ? 'on' : ''}
+                  onClick={() => setEffort(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="sRow">
+            <div className="sRowMain">
+              <div className="sRowTitle">源码开发思考强度</div>
+              <div className="sRowDesc">
+                修改工作台源码（自进化）时的思考强度；当前全局默认为「{EFFORT_LABELS[globalCoderEffort] || '高'}」
+              </div>
+            </div>
+            <div className="sSegment" role="radiogroup" aria-label="源码开发思考强度">
+              {[
+                { value: '', label: '跟随全局' },
+                { value: 'low', label: '低' },
+                { value: 'medium', label: '中' },
+                { value: 'high', label: '高' },
+              ].map((opt) => (
+                <button
+                  key={opt.value || 'global'}
+                  type="button"
+                  role="radio"
+                  aria-checked={coderEffort === opt.value}
+                  className={coderEffort === opt.value ? 'on' : ''}
+                  onClick={() => setCoderEffort(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
           {!installed[engine] && (
             <div className="sWarnBanner">
@@ -583,6 +795,24 @@ function BotEditor({ bot, creating = false, onBack, embedded = true }) {
             </div>
             <Switch checked={notion} onChange={setNotion} label="Notion 权限" />
           </div>
+          <div className="sRow">
+            <div className="sRowMain">
+              <div className="sRowTitle">
+                继承宿主 CLI 第三方 MCP / 插件
+                {globalInheritEngineTools && <span className="sMetaTag">全局已开启</span>}
+              </div>
+              <div className="sRowDesc">
+                {globalInheritEngineTools
+                  ? '全局已开启继承，所有助手默认加载宿主 CLI 第三方 MCP；可在「数据连接」中全局关闭'
+                  : '仅为此助手单独开启；关闭不影响 OpenLife 内置的 GitHub、Gmail、Notion 与联网搜索连接'}
+              </div>
+            </div>
+            <Switch
+              checked={inheritEngineTools}
+              onChange={setInheritEngineTools}
+              label="继承宿主 CLI 第三方 MCP / 插件"
+            />
+          </div>
         </div>
       </div>
 
@@ -646,15 +876,373 @@ export function BotForm({ bot, close }) {
   return <BotEditor key={bot?.id || 'new'} bot={bot} creating={!bot?.id} onBack={close} embedded={false} />
 }
 
+const HELPER_API_PRESETS = [
+  { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { id: 'ollama', label: '本地 Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3:8b' },
+  { id: 'custom', label: '自定义', baseUrl: '', model: '' },
+]
+
+function detectHelperPreset(baseUrl) {
+  const url = String(baseUrl || '').trim().toLowerCase()
+  if (url.includes('api.deepseek.com')) return 'deepseek'
+  if (url.includes('127.0.0.1:11434') || url.includes('localhost:11434')) return 'ollama'
+  return 'custom'
+}
+
+function isLocalHelperUrl(baseUrl) {
+  const url = String(baseUrl || '').trim().toLowerCase()
+  return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/.test(url)
+}
+
+function HelperApiSection() {
+  const { state, act, toast } = useApp()
+  const saved = state.settings?.helperApi || { enabled: false, baseUrl: '', model: '', hasApiKey: false }
+
+  const [enabled, setEnabled] = useState(Boolean(saved.enabled))
+  const [baseUrl, setBaseUrl] = useState(saved.baseUrl || '')
+  const [model, setModel] = useState(saved.model || '')
+  const [apiKey, setApiKey] = useState('')
+  const [preset, setPreset] = useState(() => detectHelperPreset(saved.baseUrl))
+  const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [clearingKey, setClearingKey] = useState(false)
+  const [testResult, setTestResult] = useState(null)
+  const baseUrlInputRef = useRef(null)
+  const lastSavedRef = useRef({
+    enabled: Boolean(saved.enabled),
+    baseUrl: saved.baseUrl || '',
+    model: saved.model || '',
+  })
+
+  useEffect(() => {
+    const prev = lastSavedRef.current
+    const changed =
+      prev.enabled !== Boolean(saved.enabled) ||
+      prev.baseUrl !== (saved.baseUrl || '') ||
+      prev.model !== (saved.model || '')
+    if (changed) {
+      setEnabled(Boolean(saved.enabled))
+      setBaseUrl(saved.baseUrl || '')
+      setModel(saved.model || '')
+      setPreset(detectHelperPreset(saved.baseUrl))
+      lastSavedRef.current = {
+        enabled: Boolean(saved.enabled),
+        baseUrl: saved.baseUrl || '',
+        model: saved.model || '',
+      }
+    }
+  }, [saved.enabled, saved.baseUrl, saved.model])
+
+  const hasApiKey = Boolean(saved.hasApiKey)
+  const localUrl = isLocalHelperUrl(baseUrl)
+  const dirty =
+    enabled !== Boolean(saved.enabled) ||
+    baseUrl.trim() !== (saved.baseUrl || '') ||
+    model.trim() !== (saved.model || '') ||
+    apiKey.trim().length > 0
+
+  function applyPreset(item) {
+    setPreset(item.id)
+    setTestResult(null)
+    if (item.id === 'custom') {
+      baseUrlInputRef.current?.focus()
+      return
+    }
+    setBaseUrl(item.baseUrl)
+    setModel(item.model)
+  }
+
+  async function handleToggle(next) {
+    setEnabled(next)
+    setTestResult(null)
+    if (!next) {
+      setSaving(true)
+      const ok = await act('settings', {
+        helperApi: {
+          enabled: false,
+          baseUrl: baseUrl.trim(),
+          model: model.trim(),
+        },
+      })
+      setSaving(false)
+      if (ok) toast('已关闭轻量辅助 API')
+      else setEnabled(true)
+      return
+    }
+    if (saved.baseUrl && saved.model && (hasApiKey || isLocalHelperUrl(saved.baseUrl)) && !dirty) {
+      setSaving(true)
+      const ok = await act('settings', {
+        helperApi: {
+          enabled: true,
+          baseUrl: saved.baseUrl,
+          model: saved.model,
+        },
+      })
+      setSaving(false)
+      if (ok) toast('已开启轻量辅助 API')
+      else setEnabled(false)
+    }
+  }
+
+  async function saveHelperConfig(e) {
+    e?.preventDefault()
+    if (enabled && (!baseUrl.trim() || !model.trim())) {
+      return toast('启用辅助 API 前请填写 Base URL 和模型 ID')
+    }
+    setSaving(true)
+    const payload = {
+      enabled,
+      baseUrl: baseUrl.trim(),
+      model: model.trim(),
+      ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+    }
+    const ok = await act('settings', { helperApi: payload })
+    setSaving(false)
+    if (ok) {
+      setApiKey('')
+      setTestResult(null)
+      toast('已保存轻量辅助 API 配置')
+    }
+  }
+
+  async function clearStoredKey() {
+    if (clearingKey) return
+    setClearingKey(true)
+    const ok = await act('settings', {
+      helperApi: {
+        enabled,
+        baseUrl: baseUrl.trim(),
+        model: model.trim(),
+        clearApiKey: true,
+      },
+    })
+    setClearingKey(false)
+    if (ok) {
+      setApiKey('')
+      setTestResult(null)
+      toast('已清除本机保存的辅助 API 密钥')
+    }
+  }
+
+  async function runConnectionTest() {
+    if (testing) return
+    if (!baseUrl.trim() || !model.trim()) {
+      setTestResult({ ok: false, error: '请先填写 Base URL 和模型 ID' })
+      return
+    }
+    setTesting(true)
+    setTestResult(null)
+    let errText = ''
+    const res = await act(
+      'testHelperApi',
+      {
+        baseUrl: baseUrl.trim(),
+        model: model.trim(),
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+      },
+      {
+        silent: true,
+        onError: (err) => {
+          errText = err?.message || '连接测试失败'
+        },
+      },
+    )
+    setTesting(false)
+    if (res && typeof res === 'object') {
+      setTestResult(res)
+    } else {
+      setTestResult({ ok: false, error: errText || '连接测试失败' })
+    }
+  }
+
+  const showConfigFields = enabled || Boolean(saved.baseUrl || saved.model || hasApiKey)
+
+  return (
+    <div className="sGroup">
+      <div className="sGroupBar">
+        <span className="sGroupTitle">轻量辅助 API（可选）</span>
+        <span className="sGroupHint">OpenAI 兼容接口 · 密钥仅存本机</span>
+      </div>
+      <form className="sCard" onSubmit={saveHelperConfig}>
+        <div className="sRow">
+          <span className={'sIconBox ' + (saved.enabled ? 'blue' : '')}>
+            <Zap size={17} />
+          </span>
+          <div className="sRowMain">
+            <div className="sRowTitle">
+              启用轻量辅助 API
+              {saved.enabled ? <span className="sPill ok">已启用</span> : <span className="sPill off">未启用</span>}
+            </div>
+            <div className="sRowDesc">
+              用于后台工具日志人话翻译与极速分诊（不影响本机 CLI 订阅，不填也可正常使用）
+            </div>
+          </div>
+          <Switch
+            checked={enabled}
+            disabled={saving}
+            onChange={handleToggle}
+            label="启用轻量辅助 API"
+          />
+        </div>
+
+        {showConfigFields && (
+          <div className="sSubBlock sHelperForm">
+            <div className="sFieldHead">
+              <span className="sFieldLabel">快捷预设</span>
+              <div className="sPresetRow" role="group" aria-label="快捷预设">
+                {HELPER_API_PRESETS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={'sPresetBtn' + (preset === item.id ? ' on' : '')}
+                    onClick={() => applyPreset(item)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="sHelperGrid">
+              <div className="sHelperField">
+                <label className="sFieldLabel" htmlFor="helper-api-base-url">
+                  Base URL
+                </label>
+                <input
+                  ref={baseUrlInputRef}
+                  id="helper-api-base-url"
+                  className="sInput"
+                  value={baseUrl}
+                  maxLength={240}
+                  placeholder="https://api.deepseek.com/v1"
+                  onChange={(e) => {
+                    const next = e.target.value
+                    setBaseUrl(next)
+                    setPreset(detectHelperPreset(next))
+                    setTestResult(null)
+                  }}
+                />
+              </div>
+              <div className="sHelperField">
+                <label className="sFieldLabel" htmlFor="helper-api-model">
+                  模型 ID
+                </label>
+                <input
+                  id="helper-api-model"
+                  className="sInput"
+                  value={model}
+                  maxLength={120}
+                  placeholder="deepseek-chat 或 qwen3:8b"
+                  onChange={(e) => {
+                    setModel(e.target.value)
+                    setTestResult(null)
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="sHelperField">
+              <div className="sFieldHead">
+                <label className="sFieldLabel" htmlFor="helper-api-key">
+                  API Key
+                </label>
+                {hasApiKey && (
+                  <span className="sGroupHint">已安全保存在本机 secrets.json</span>
+                )}
+              </div>
+              <div className="sConnRow">
+                <input
+                  id="helper-api-key"
+                  className="sInput"
+                  type="password"
+                  autoComplete="new-password"
+                  value={apiKey}
+                  maxLength={300}
+                  placeholder={
+                    hasApiKey
+                      ? '已安全保存在本机（留空保持不变）'
+                      : localUrl
+                        ? '本地 Ollama 通常无需填写 API Key'
+                        : '输入 API Key（不会写入对话或数据库）'
+                  }
+                  onChange={(e) => {
+                    setApiKey(e.target.value)
+                    setTestResult(null)
+                  }}
+                />
+                {hasApiKey && (
+                  <button
+                    type="button"
+                    className="sBtn danger"
+                    disabled={clearingKey || saving}
+                    onClick={clearStoredKey}
+                  >
+                    {clearingKey && <LoaderCircle size={12} className="spin" />}
+                    清除密钥
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="sHelperActions">
+              <div className="sHelperTestStatus" aria-live="polite">
+                {testResult &&
+                  (testResult.ok ? (
+                    <span className="sTestResult ok">
+                      <CheckCircle2 size={14} />
+                      已连通 · {typeof testResult.latencyMs === 'number' ? `${testResult.latencyMs}ms` : '正常'}
+                      {testResult.model ? ` · ${testResult.model}` : ''}
+                    </span>
+                  ) : (
+                    <span className="sTestResult error">
+                      <AlertCircle size={14} />
+                      {testResult.error || '连接失败，请检查地址、模型与密钥'}
+                    </span>
+                  ))}
+              </div>
+              <div className="sRowEnd">
+                <button
+                  type="button"
+                  className="sBtn"
+                  disabled={testing || saving || !baseUrl.trim() || !model.trim()}
+                  onClick={runConnectionTest}
+                >
+                  {testing && <LoaderCircle size={13} className="spin" />}
+                  {testing ? '测试中…' : '测试连接'}
+                </button>
+                <button
+                  type="submit"
+                  className="sBtn primary"
+                  disabled={saving || !dirty}
+                >
+                  {saving && <LoaderCircle size={13} className="spin" />}
+                  保存配置
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </form>
+    </div>
+  )
+}
+
 function GeneralPane() {
   const { state, act, toast } = useApp()
   const [toggling, setToggling] = useState('')
+  const [notifPerm, setNotifPerm] = useState(() =>
+    typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
+  )
 
   const sharedMemories = state.memory?.shared || []
   const quietStart = Number.isInteger(state.settings.quietStart) ? state.settings.quietStart : 2
   const quietEnd = Number.isInteger(state.settings.quietEnd) ? state.settings.quietEnd : 8
   const allowSelfEdit = state.settings?.allowSelfEdit !== false
-  const inheritEngineTools = state.settings?.inheritEngineTools !== false
+  const autoStepDown = state.settings?.autoStepDown !== false
+  const inheritEngineTools = state.settings?.inheritEngineTools === true
+  const coderEffort = ['low', 'medium', 'high'].includes(state.settings?.coderEffort)
+    ? state.settings.coderEffort
+    : 'high'
 
   async function saveSettings(key, patch, message) {
     setToggling(key)
@@ -665,20 +1253,45 @@ function GeneralPane() {
       quietStart,
       quietEnd,
       allowSelfEdit,
+      autoStepDown,
       inheritEngineTools,
+      coderEffort,
       ...patch,
     })
     setToggling('')
     if (ok && message) toast(message)
   }
 
-  function togglePref(key, value) {
+  async function requestBrowserNotify() {
+    if (typeof Notification === 'undefined') return
+    try {
+      const next = await Notification.requestPermission()
+      setNotifPerm(next)
+      if (next === 'granted') toast('已开启浏览器后台完成提醒')
+      else if (next === 'denied') toast('浏览器已拒绝通知权限，可在站点设置中重新允许')
+    } catch {}
+  }
+
+  async function togglePref(key, value) {
     const labels = {
       notify: value ? '已开启系统通知' : '已关闭系统通知',
       proactive: value ? '已开启主动跟进' : '已关闭主动跟进',
       allowSelfEdit: value ? '已开启工作台自进化能力' : '已关闭工作台自进化能力',
+      autoStepDown: value ? '已开启配额自动阶梯降级' : '已关闭配额自动阶梯降级',
+    }
+    if (key === 'notify' && value && notifPerm === 'default') {
+      void requestBrowserNotify()
     }
     return saveSettings(key, { [key]: value }, labels[key])
+  }
+
+  function saveCoderEffort(nextEffort) {
+    if (nextEffort === coderEffort) return
+    return saveSettings(
+      'coderEffort',
+      { coderEffort: nextEffort },
+      `源码开发思考强度已设为「${EFFORT_LABELS[nextEffort] || nextEffort}」`,
+    )
   }
 
   function saveQuiet(nextStart, nextEnd) {
@@ -718,15 +1331,31 @@ function GeneralPane() {
         <div className="sCard">
           <div className="sRow">
             <div className="sRowMain">
-              <div className="sRowTitle">系统通知</div>
-              <div className="sRowDesc">待审批事项、任务异常或关注仓库有新 PR 时推送提醒</div>
+              <div className="sRowTitle">
+                系统通知
+                {!!state.settings.notify && notifPerm === 'granted' && (
+                  <span className="sPill ok">浏览器已授权</span>
+                )}
+              </div>
+              <div className="sRowDesc">
+                {notifPerm === 'denied'
+                  ? '页面处于后台时卡片完成会推送提醒（当前浏览器已拦截通知，可在地址栏站点设置中允许）'
+                  : '待审批事项、卡片完成、任务异常或关注仓库有新 PR 时推送提醒'}
+              </div>
             </div>
-            <Switch
-              checked={!!state.settings.notify}
-              disabled={toggling === 'notify'}
-              onChange={(v) => togglePref('notify', v)}
-              label="系统通知"
-            />
+            <div className="sRowEnd">
+              {!!state.settings.notify && notifPerm === 'default' && (
+                <button type="button" className="sBtn subtle" onClick={requestBrowserNotify}>
+                  允许浏览器提醒
+                </button>
+              )}
+              <Switch
+                checked={!!state.settings.notify}
+                disabled={toggling === 'notify'}
+                onChange={(v) => togglePref('notify', v)}
+                label="系统通知"
+              />
+            </div>
           </div>
           <div className="sRow">
             <div className="sRowMain">
@@ -797,8 +1426,53 @@ function GeneralPane() {
               label="允许助手修改工作台源码（自进化）"
             />
           </div>
+          {allowSelfEdit && (
+            <div className="sRow">
+              <div className="sRowMain">
+                <div className="sRowTitle">源码开发思考强度</div>
+                <div className="sRowDesc">
+                  工作台自进化（编写源码与沙箱验证）默认高强度思考以保证质量；日常对话与后台任务保持轻量快速
+                </div>
+              </div>
+              <div className="sSegment" role="radiogroup" aria-label="源码开发思考强度">
+                {[
+                  { value: 'low', label: '低' },
+                  { value: 'medium', label: '中' },
+                  { value: 'high', label: '高' },
+                ].map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={coderEffort === opt.value}
+                    disabled={toggling === 'coderEffort'}
+                    className={coderEffort === opt.value ? 'on' : ''}
+                    onClick={() => saveCoderEffort(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="sRow">
+            <div className="sRowMain">
+              <div className="sRowTitle">配额自动阶梯降级（85% / 95%）</div>
+              <div className="sRowDesc">
+                5 小时或 7 天账号配额用量达到 85% / 95% 时，自动降低思考强度并按需切至更轻模型，防止常驻卡片和后台任务撞配额墙
+              </div>
+            </div>
+            <Switch
+              checked={autoStepDown}
+              disabled={toggling === 'autoStepDown'}
+              onChange={(v) => togglePref('autoStepDown', v)}
+              label="配额自动阶梯降级（85% / 95%）"
+            />
+          </div>
         </div>
       </div>
+
+      <HelperApiSection />
 
       <p className="sFootNote">所有记录和数据库均保存在本机，仅在发起任务或自动复查时向对应引擎发送相关上下文。</p>
     </div>
@@ -1188,7 +1862,7 @@ function ConnectionsPane() {
   const [extBusy, setExtBusy] = useState('')
   const [inheritBusy, setInheritBusy] = useState(false)
   const extensions = state.extensions || []
-  const inheritEngineTools = state.settings?.inheritEngineTools !== false
+  const inheritEngineTools = state.settings?.inheritEngineTools === true
 
   const { github, lastSync, syncError } = state.settings
   const { login } = state
@@ -1302,7 +1976,9 @@ function ConnectionsPane() {
       <div className="settingsPaneHead">
         <div>
           <h1>数据连接</h1>
-          <p className="settingsPaneSub">GitHub、Notion 与自定义扩展由 OpenLife 独立管理；Gmail 等需要复杂 OAuth 的服务可直接复用你已登录的 Codex / AGY / Claude 连接。</p>
+          <p className="settingsPaneSub">
+            GitHub、Gmail、Notion、联网搜索与自定义扩展均由 OpenLife 内置连接独立管理；外部宿主 CLI 的第三方 MCP / 插件默认关闭继承以加快启动并节省 Token。
+          </p>
         </div>
       </div>
 
@@ -1495,7 +2171,7 @@ function ConnectionsPane() {
 
           {!gmInfo.connected && (!gmInfo.credentials?.configured || gmailCredEdit) && (
             <div className="sSubBlock">
-              <details className="sConnGuide" open={!inheritEngineTools && !gmInfo.credentials?.configured ? true : gmailCredEdit ? true : undefined}>
+              <details className="sConnGuide" open={gmailCredEdit ? true : undefined}>
                 <summary>
                   {inheritEngineTools
                     ? '高级：改为 OpenLife 独立直连（需自建 Google Cloud OAuth）'
@@ -1799,8 +2475,8 @@ function ConnectionsPane() {
 
       <div className="sGroup">
         <div className="sGroupBar">
-          <span className="sGroupTitle">数据连接边界</span>
-          <span className="sGroupHint">{inheritEngineTools ? '混合模式' : '严格隔离'}</span>
+          <span className="sGroupTitle">外部 CLI 工具继承</span>
+          <span className="sGroupHint">{inheritEngineTools ? '已开启继承（全部助手）' : '默认关闭（启动更快）'}</span>
         </div>
         <div className="sCard">
           <div className="sRow">
@@ -1808,11 +2484,11 @@ function ConnectionsPane() {
               <ShieldCheck size={18} />
             </span>
             <div className="sRowMain">
-              <div className="sRowTitle">允许复用引擎已连外部工具（推荐）</div>
+              <div className="sRowTitle">继承宿主 CLI 第三方 MCP / 插件</div>
               <div className="sRowDesc">
                 {inheritEngineTools
-                  ? '助手可直接复用你在 Codex / AGY / Claude 中已登录的 Gmail 等外部连接（免配 Google Cloud），外发前会先向你确认。'
-                  : '已隔离外部 Apps / MCP，仅允许通过 OpenLife 独立管理的数据连接访问外部服务。'}
+                  ? '已开启：所有助手启动时会额外加载你在本机 Codex / Claude Code / Antigravity 中配置的第三方 MCP 与插件（会增加启动耗时与 Token 消耗）。关闭此项不会影响 OpenLife 内置的 GitHub / Gmail / Notion / 联网搜索连接。'
+                  : '默认关闭以加快启动速度并节省 Token。关闭此项不会影响 OpenLife 内置的 GitHub、Gmail、Notion 与联网搜索连接；若仅个别助手需要复用宿主 CLI 第三方 MCP，可在该助手设置中单独开启。'}
               </div>
             </div>
             <Switch
@@ -1823,10 +2499,14 @@ function ConnectionsPane() {
                 const ok = await act('settings', { inheritEngineTools: next })
                 setInheritBusy(false)
                 if (ok) {
-                  toast(next ? '已开启复用引擎外部工具（新对话生效）' : '已切换为严格隔离模式（新对话生效）')
+                  toast(
+                    next
+                      ? '已开启继承宿主 CLI 第三方 MCP / 插件（新对话生效）'
+                      : '已关闭宿主 CLI 第三方 MCP 继承，OpenLife 内置连接保持可用（新对话生效）',
+                  )
                 }
               }}
-              label="允许复用引擎已连外部工具"
+              label="继承宿主 CLI 第三方 MCP / 插件"
             />
           </div>
         </div>
