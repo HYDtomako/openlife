@@ -365,8 +365,27 @@ function Overlay({ modal, close }) {
     </Modal>
   )
 }
+function mergeLiveRecord(prev, incoming) {
+  if (!incoming || typeof incoming !== 'object') return prev
+  if (prev && (prev.updatedAt || 0) > (incoming.updatedAt || 0)) return prev
+  return incoming
+}
+function isActionableCard(c) {
+  return isOpen(c) || (c.state === 'suggested' && !(c.until > Date.now()))
+}
+function notificationTag(c) {
+  if (c.state === 'error') return '需要处理'
+  if (c.state === 'uncertain') return '待核实'
+  if (c.type === 'app_edit') return '源码改动待审阅'
+  if (c.type === 'access') return '需要授权'
+  if (c.action) return '待确认'
+  if (c.type === 'ask') return '等你回复'
+  if (c.type === 'suggestion') return '新建议'
+  return '处理完成'
+}
 function App() {
   const [state, update] = useState(null)
+  const [liveMap, setLiveMap] = useState({})
   const [path, navigate] = useState(location.hash.slice(2) || 'inbox')
   const [modal, setModal] = useState(null)
   const [notice, tell] = useState('')
@@ -375,6 +394,10 @@ function App() {
   const deploying = useRef(false)
   const runningRequests = useRef(false)
   const pendingCards = useRef(new Set())
+  const notifiedCards = useRef(new Set())
+  const sseConnected = useRef(false)
+  const lastRevision = useRef(null)
+  const stateSyncTimer = useRef(null)
   const sequence = useRef(0),
     last = useRef(0),
     timer = useRef()
@@ -395,10 +418,15 @@ function App() {
     if (window.innerWidth < 840) collapse(true)
   }, [])
   const [focused, focus] = useState(null)
-  function focusCard(card) {
-    go(card.state === 'suggested' ? 'suggestions' : 'bot/' + card.bot)
-    focus({ id: card.id })
-  }
+  const focusCard = useCallback(
+    (card) => {
+      go(card.state === 'suggested' ? 'suggestions' : 'bot/' + card.bot)
+      focus({ id: card.id })
+    },
+    [go],
+  )
+  const focusCardRef = useRef(focusCard)
+  focusCardRef.current = focusCard
   useEffect(() => {
     if (!focused) return
     const el = document.getElementById('card-' + focused.id)
@@ -406,7 +434,7 @@ function App() {
     el?.focus({ preventScroll: true })
   }, [focused])
   const act = useCallback(
-    async (type, data) => {
+    async (type, data, options = {}) => {
       const deploy = ['applySource', 'undoSource'].includes(type)
       if (deploying.current) {
         if (type) toast('正在应用源码改动，请稍等')
@@ -426,25 +454,82 @@ function App() {
         }
         if (serial >= last.current) {
           last.current = serial
-          const cards = (type ? value.state : value).cards
+          const nextState = type ? value.state : value
+          const cards = nextState.cards
+          const prevPending = pendingCards.current
           const saved = cards.find(
             (c) =>
-              pendingCards.current.has(c.id) &&
+              prevPending.has(c.id) &&
               c.trigger === 'owner' &&
               c.applied &&
               c.state === 'done' &&
               c.type === 'result',
           )
           if (saved) toast(saved.result + ' · ' + saved.title.slice(0, 35))
-          pendingCards.current = new Set(cards.filter(isActive).map((c) => c.id))
-          runningRequests.current = pendingCards.current.size > 0
-          update(type ? value.state : value)
+          const finishedAsyncEdit = cards.find(
+            (c) => prevPending.has(c.id) && c.type === 'app_edit' && c.state === 'open',
+          )
+          if (finishedAsyncEdit && (typeof document === 'undefined' || !document.hidden)) {
+            toast('后台源码开发完成，可审阅改动 · ' + (finishedAsyncEdit.title || '').slice(0, 32))
+          }
+          if (
+            typeof document !== 'undefined' &&
+            document.hidden &&
+            typeof Notification !== 'undefined' &&
+            Notification.permission === 'granted' &&
+            nextState.settings?.notify !== false &&
+            prevPending.size > 0
+          ) {
+            const botsById = Object.fromEntries((nextState.bots || []).map((b) => [b.id, b]))
+            for (const c of cards) {
+              if (!prevPending.has(c.id) || !isActionableCard(c) || notifiedCards.current.has(c.id)) continue
+              notifiedCards.current.add(c.id)
+              try {
+                const botName = botsById[c.bot]?.name || 'OpenLife'
+                const notif = new Notification(`${botName} · ${notificationTag(c)}`, {
+                  body: c.title || '有新的事项轮到你处理',
+                  tag: 'openlife-card-' + c.id,
+                  icon: '/mark.svg',
+                })
+                notif.onclick = () => {
+                  try {
+                    window.focus()
+                    focusCardRef.current?.(c)
+                    notif.close()
+                  } catch {}
+                }
+              } catch {}
+            }
+          }
+          const activeIds = new Set(cards.filter(isActive).map((c) => c.id))
+          pendingCards.current = activeIds
+          runningRequests.current = activeIds.size > 0
+          setLiveMap((prev) => {
+            let changed = false
+            const next = {}
+            for (const c of cards) {
+              if (!activeIds.has(c.id)) continue
+              const merged = mergeLiveRecord(prev[c.id], c.live)
+              if (merged) {
+                next[c.id] = merged
+                if (merged !== prev[c.id]) changed = true
+              }
+            }
+            if (!changed && Object.keys(prev).length !== Object.keys(next).length) changed = true
+            return changed ? next : prev
+          })
+          update(nextState)
           connect(true)
+        }
+        if (value.warning) {
+          if (typeof options?.onWarning === 'function') options.onWarning(value.warning)
+          else toast(value.warning)
         }
         return value.result
       } catch (err) {
-        if (type) toast(err.message)
-        else connect(false)
+        if (typeof options?.onError === 'function') options.onError(err)
+        if (type && !options?.silent) toast(err.message)
+        else if (!type) connect(false)
       } finally {
         if (deploy) deploying.current = false
       }
@@ -458,9 +543,81 @@ function App() {
       sessionStorage.removeItem('openlife-update')
     }
     act()
+    const scheduleRefresh = () => {
+      if (stateSyncTimer.current) return
+      stateSyncTimer.current = setTimeout(() => {
+        stateSyncTimer.current = null
+        act()
+      }, 60)
+    }
+    let es = null
+    if (token && token !== 'preview' && typeof EventSource !== 'undefined') {
+      try {
+        es = new EventSource('/api/events?token=' + encodeURIComponent(token))
+        es.addEventListener('ready', (event) => {
+          sseConnected.current = true
+          connect(true)
+          try {
+            const payload = JSON.parse(event.data || '{}')
+            if (payload.live && typeof payload.live === 'object') {
+              setLiveMap((prev) => {
+                let changed = false
+                const next = { ...prev }
+                for (const [cardId, live] of Object.entries(payload.live)) {
+                  const merged = mergeLiveRecord(prev[cardId], live)
+                  if (merged && merged !== prev[cardId]) {
+                    next[cardId] = merged
+                    changed = true
+                  }
+                }
+                return changed ? next : prev
+              })
+            }
+            if (typeof payload.revision === 'number') {
+              if (lastRevision.current !== null && payload.revision !== lastRevision.current) {
+                scheduleRefresh()
+              }
+              lastRevision.current = payload.revision
+            }
+          } catch {}
+        })
+        es.addEventListener('progress', (event) => {
+          sseConnected.current = true
+          try {
+            const payload = JSON.parse(event.data || '{}')
+            if (payload.cardId && payload.live && typeof payload.live === 'object') {
+              pendingCards.current.add(payload.cardId)
+              setLiveMap((prev) => {
+                const merged = mergeLiveRecord(prev[payload.cardId], payload.live)
+                if (!merged || merged === prev[payload.cardId]) return prev
+                return { ...prev, [payload.cardId]: merged }
+              })
+            }
+          } catch {}
+        })
+        es.addEventListener('state', (event) => {
+          sseConnected.current = true
+          try {
+            const payload = JSON.parse(event.data || '{}')
+            if (typeof payload.revision === 'number') lastRevision.current = payload.revision
+          } catch {}
+          scheduleRefresh()
+        })
+        es.onerror = () => {
+          sseConnected.current = false
+        }
+      } catch {
+        sseConnected.current = false
+      }
+    }
     let count = 0
     const refresh = setInterval(() => {
-      if (runningRequests.current || ++count >= 4) {
+      if (sseConnected.current) {
+        if (++count >= 24) {
+          count = 0
+          act()
+        }
+      } else if (runningRequests.current || ++count >= 4) {
         count = 0
         act()
       }
@@ -480,10 +637,13 @@ function App() {
     window.addEventListener('keydown', keys)
     return () => {
       clearInterval(refresh)
+      clearTimeout(stateSyncTimer.current)
+      sseConnected.current = false
+      es?.close()
       window.removeEventListener('hashchange', hash)
       window.removeEventListener('keydown', keys)
     }
-  }, [])
+  }, [act, show, toast])
   if (!state)
     return (
       <div className="empty">
@@ -547,6 +707,7 @@ function App() {
     <AppContext.Provider
       value={{
         state,
+        liveMap,
         botMap,
         defaultBot,
         go,

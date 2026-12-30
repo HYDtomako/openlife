@@ -1119,3 +1119,199 @@ button.sRow:hover:not(:disabled) {
     padding: 20px 16px 40px;
   }
 }
+
+/* Smart Model Picker & Inline Validation */
+.sModelHeadTools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sModelStatus.live {
+  color: #047857;
+}
+
+.sModelStatus.loading {
+  color: #1d4ed8;
+}
+
+.sBtn.sModelRefresh {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+
+.sInput.error {
+  border-color: #dc2626;
+  background: #fffafa;
+}
+
+.sInput.error:focus,
+.settingsShell .sInput.error:focus-visible {
+  border-color: #dc2626;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14);
+}
+
+.sModelChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.sModelChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid #dce2ed;
+  background: #f8f9fc;
+  color: #364152;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.sModelChip:hover:not(.on) {
+  background: #eef3fb;
+  border-color: #c5d4ee;
+  color: #171b22;
+}
+
+.sModelChip.on,
+.settingsShell .sModelChip.on:hover:not(:disabled) {
+  background: #eff6ff;
+  border-color: var(--brand, #0b6ef3);
+  color: var(--brand, #0b6ef3);
+  font-weight: 600;
+}
+
+.sModelChipBadge {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 0 5px;
+  line-height: 15px;
+  border-radius: 999px;
+  background: rgba(11, 110, 243, 0.11);
+  color: #1d4ed8;
+}
+
+.sFieldError {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.sFieldError svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+/* Helper API (DeepSeek / Ollama / Custom) Settings */
+.sHelperForm {
+  gap: 11px;
+}
+
+.sPresetRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sPresetBtn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid #dce2ed;
+  background: #ffffff;
+  color: #45516a;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.sPresetBtn:hover:not(.on) {
+  background: #f2f5fa;
+  border-color: #c5d0e3;
+}
+
+.sPresetBtn.on,
+.settingsShell .sPresetBtn.on:hover:not(:disabled) {
+  background: #eff6ff;
+  border-color: var(--brand, #0b6ef3);
+  color: var(--brand, #0b6ef3);
+  font-weight: 600;
+}
+
+.sHelperGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.sHelperField {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.sHelperForm .sInput {
+  background: #ffffff;
+}
+
+.sHelperActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.sHelperTestStatus {
+  min-width: 0;
+  flex: 1;
+}
+
+.sTestResult {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.sTestResult.ok {
+  color: #047857;
+}
+
+.sTestResult.error {
+  color: #b91c1c;
+}
+
+.sTestResult svg {
+  flex-shrink: 0;
+}
+
+@media (max-width: 600px) {
+  .sHelperGrid {
+    grid-template-columns: 1fr;
+  }
+}

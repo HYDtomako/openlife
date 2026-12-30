@@ -1,6 +1,6 @@
 import { SourceSummary } from './source'
 import { tone, excerpt, roleLabel } from './navigation'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {
@@ -568,8 +568,140 @@ function CardProposal({ card, time, setTime, readonly }) {
     )
   }
 }
+function resolveCardLive(card, liveMap) {
+  const fromSse = liveMap?.[card.id]
+  const fromCard = card.live
+  if (fromSse && fromCard) {
+    return (fromSse.updatedAt || 0) >= (fromCard.updatedAt || 0) ? fromSse : fromCard
+  }
+  return fromSse || fromCard || null
+}
+function formatElapsed(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1000))
+  if (totalSec < 60) return `${totalSec}s`
+  const mins = Math.floor(totalSec / 60)
+  const secs = totalSec % 60
+  if (mins < 60) return `${mins}m ${secs}s`
+  const hrs = Math.floor(mins / 60)
+  return `${hrs}h ${mins % 60}m`
+}
+function LiveProgressBlock({ card, live }) {
+  const [now, setNow] = useState(() => Date.now())
+  const [collapsed, setCollapsed] = useState(false)
+  const [showAll, setShowAll] = useState(false)
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [])
+
+  const isQueued = card.state === 'queued'
+  const isSending = card.state === 'sending'
+  const isAsyncCoding = card.type === 'app_edit'
+  const startedAt = live?.startedAt || card.updated || card.created || now
+  const elapsedMs = Math.max(0, now - startedAt)
+  const fallbackLabel = isQueued
+    ? '排队等待助手空闲…'
+    : isSending
+      ? '正在执行外部操作…'
+      : isAsyncCoding
+        ? '正在隔离工作区开发与验证源码…'
+        : card.round
+          ? `正在继续处理（第 ${card.round + 1} 轮）…`
+          : '正在思考…'
+  const activeLabel = live?.label || fallbackLabel
+  const activeDetail = live?.detail && live.detail !== activeLabel ? live.detail : ''
+  const stage = live?.stage || (isQueued ? 'queued' : isAsyncCoding ? 'coding' : 'thinking')
+  const rawSteps = Array.isArray(live?.steps) ? live.steps.filter((s) => s && s.label) : []
+  const hasTrail = rawSteps.length >= 2 || (rawSteps.length === 1 && rawSteps[0].label !== activeLabel)
+  const visibleSteps = showAll ? rawSteps : rawSteps.slice(-4)
+  const hiddenCount = Math.max(0, rawSteps.length - visibleSteps.length)
+
+  return (
+    <div className={'liveProgress ' + (isQueued ? 'queued' : stage)}>
+      <div className="liveProgressHead">
+        <span className={'liveDot ' + (isQueued ? 'queued' : 'active')} aria-hidden="true" />
+        <div className="liveStageText">
+          <strong className="liveLabel">{activeLabel}</strong>
+          {activeDetail && (
+            <span className="liveDetail" title={activeDetail}>
+              {activeDetail}
+            </span>
+          )}
+        </div>
+        <div className="liveHeadEnd">
+          <span className="liveElapsed" aria-label="已用时间">
+            {formatElapsed(elapsedMs)}
+          </span>
+          {hasTrail && (
+            <button
+              type="button"
+              className="liveTrailToggle"
+              aria-expanded={!collapsed}
+              onClick={() => setCollapsed((v) => !v)}
+            >
+              {collapsed ? `步骤 (${rawSteps.length})` : '收起'}
+              {collapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="waitingBar liveBar" aria-hidden="true">
+        <span />
+      </div>
+      {hasTrail && !collapsed && (
+        <div className="liveTrail">
+          {hiddenCount > 0 && (
+            <button type="button" className="liveMoreBtn" onClick={() => setShowAll(true)}>
+              展开更早的 {hiddenCount} 步
+            </button>
+          )}
+          <ol className="liveSteps">
+            {visibleSteps.map((step, idx) => {
+              const isLatest = idx === visibleSteps.length - 1
+              const offsetSec =
+                typeof step.at === 'number' && step.at >= startedAt
+                  ? Math.max(0, Math.round((step.at - startedAt) / 1000))
+                  : null
+              const timeLabel =
+                offsetSec !== null && offsetSec < 3600
+                  ? `+${offsetSec}s`
+                  : typeof step.at === 'number'
+                    ? clock(step.at)
+                    : ''
+              return (
+                <li
+                  key={`${step.at || idx}-${idx}`}
+                  className={'liveStep' + (isLatest ? ' current' : '')}
+                >
+                  <span className="liveStepMark" aria-hidden="true">
+                    {isLatest ? <i /> : <Check size={11} />}
+                  </span>
+                  <span className="liveStepText">
+                    <span>{step.label}</span>
+                    {step.detail && step.detail !== step.label && (
+                      <small className="liveStepDetail" title={step.detail}>
+                        {step.detail}
+                      </small>
+                    )}
+                  </span>
+                  {timeLabel && <time className="liveStepTime">{timeLabel}</time>}
+                </li>
+              )
+            })}
+          </ol>
+          {showAll && rawSteps.length > 4 && (
+            <button type="button" className="liveMoreBtn" onClick={() => setShowAll(false)}>
+              仅看最近 4 步
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
 export function TaskCard({ card, details = false }) {
-  const { act, botMap, go, show, toast, state } = useApp()
+  const { act, botMap, go, show, toast, state, liveMap } = useApp()
   const bot = botMap[card.bot]
   const [reply, setReply] = useState(false)
   const [editedTime, setTime] = useState()
@@ -579,6 +711,8 @@ export function TaskCard({ card, details = false }) {
   const [long, setLong] = useState(false)
   const snoozed = card.until > Date.now()
   const waiting = isActive(card)
+  const isAsyncCodingRunning = waiting && (card.type === 'app_edit' || card.asyncCoding)
+  const liveProgress = waiting ? resolveCardLive(card, liveMap) : null
   const closed = card.state === 'done'
   const live = !closed && !waiting
   const normal = ['open', 'suggested'].includes(card.state)
@@ -647,6 +781,8 @@ export function TaskCard({ card, details = false }) {
   const otherBots = state.bots.filter((b) => !b.paused && b.id !== card.bot)
   const canReassign =
     !!card.request &&
+    !card.asyncCoding &&
+    card.type !== 'app_edit' &&
     otherBots.length > 0 &&
     ['queued', 'running', 'open', 'suggested', 'error', 'cancelled'].includes(card.state)
   const bodyText = card.body || ''
@@ -674,22 +810,29 @@ export function TaskCard({ card, details = false }) {
                 : card.result?.startsWith('已取消')
                   ? '已取消'
                   : '已处理'
-              : waiting
-                ? label
-                : isAccessCard
-                  ? '需要授权'
-                  : card.action
-                    ? opNames[card.type] || (riskyAction(card) ? '待批准' : '待确认')
-                    : card.type === 'ask'
-                      ? '待回复'
-                      : label}
+              : isAsyncCodingRunning
+                ? '源码开发中'
+                : waiting
+                  ? label
+                  : isAccessCard
+                    ? '需要授权'
+                    : card.action
+                      ? opNames[card.type] || (riskyAction(card) ? '待批准' : '待确认')
+                      : card.type === 'ask'
+                        ? '待回复'
+                        : label}
         </b>
+        {isAsyncCodingRunning && <span className="asyncCodingBadge">后台源码开发</span>}
         <button type="button" className="author" onClick={() => go('bot/' + bot.id)}>
           <Avatar bot={bot} size={27} />
           {bot.name}
         </button>
         <span className="sep">·</span>
-        <span className="sub">{card.origin || (card.starter ? '初次设置' : relative(card.created))}</span>
+        <span className="sub">
+          {isAsyncCodingRunning && card.origin === '后台源码开发'
+            ? relative(card.created)
+            : card.origin || (card.starter ? '初次设置' : relative(card.created))}
+        </span>
         {card.group && (
           <span className="sub">
             {card.position} / {card.total}
@@ -773,11 +916,7 @@ export function TaskCard({ card, details = false }) {
       ) : (
         <CardProposal card={card} time={time} setTime={setTime} readonly={!manageable} />
       )}
-      {waiting && (
-        <div className="waitingBar">
-          <span />
-        </div>
-      )}
+      {waiting && <LiveProgressBlock card={card} live={liveProgress} />}
       {snoozed && (
         <p className="sub">
           将在 {dateText(card.until)} {clock(card.until)} 提醒
@@ -849,25 +988,27 @@ export function TaskCard({ card, details = false }) {
         )}
         {waiting && (
           <span className="sub">
-            {card.round
-              ? '继续处理 · 第 ' + (card.round + 1) + ' 轮'
-              : card.supplements
-                ? '已收到补充'
-                : card.state === 'queued'
-                  ? '等待助手空闲'
-                  : card.engine === 'antigravity'
-                    ? 'Antigravity'
-                    : card.engine === 'claude'
-                      ? 'Claude Code'
-                      : card.state === 'sending'
-                        ? card.type === 'gmail'
-                          ? 'Gmail'
-                          : card.type === 'notion'
-                            ? 'Notion'
-                            : card.type === 'ext_action'
-                              ? card.action?.module || '扩展操作'
-                              : 'GitHub'
-                        : 'Codex'}
+            {isAsyncCodingRunning
+              ? '独立后台运行 · 对话不阻塞'
+              : card.round
+                ? '继续处理 · 第 ' + (card.round + 1) + ' 轮'
+                : card.supplements
+                  ? '已收到补充'
+                  : card.state === 'queued'
+                    ? '等待助手空闲'
+                    : card.engine === 'antigravity'
+                      ? 'Antigravity'
+                      : card.engine === 'claude'
+                        ? 'Claude Code'
+                        : card.state === 'sending'
+                          ? card.type === 'gmail'
+                            ? 'Gmail'
+                            : card.type === 'notion'
+                              ? 'Notion'
+                              : card.type === 'ext_action'
+                                ? card.action?.module || '扩展操作'
+                                : 'GitHub'
+                          : 'Codex'}
           </span>
         )}
         {card.state === 'uncertain' && card.type === 'github' && card.action?.repo && (
@@ -893,9 +1034,13 @@ export function TaskCard({ card, details = false }) {
           </Menu>
         )}
         {waiting && card.state !== 'sending' && (
-          <button className="outline" onClick={() => change('stop')}>
+          <button
+            className={'outline' + (isAsyncCodingRunning ? ' stopCodingBtn' : '')}
+            disabled={busy}
+            onClick={() => change('stop')}
+          >
             <Square />
-            停止
+            {isAsyncCodingRunning ? '停止开发' : '停止'}
           </button>
         )}
         {(closed || card.applied) && !card.undone && card.target && !card.target.startsWith('page/') && (
@@ -1238,7 +1383,7 @@ export function Feed({ route, id }) {
           {bot &&
             !history &&
             cards
-              .filter((c) => c.request && !c.origin && isActive(c))
+              .filter((c) => c.request && !c.origin && !c.asyncCoding && isActive(c))
               .slice(-1)
               .map((c) => (
                 <div className="sent" key={c.id}>
