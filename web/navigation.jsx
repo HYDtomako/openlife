@@ -420,9 +420,9 @@ export function Sidebar({ active }) {
 
   return (
     <aside className="sessionBar">
-      {section('your-turn', '轮到你了', yourTurn)}
-      {section('working', '正在干活', working)}
-      {section('idle', '待命中', idle)}
+      {section('your-turn', '待处理', yourTurn)}
+      {section('working', '处理中', working)}
+      {section('idle', '空闲', idle)}
     </aside>
   )
 }

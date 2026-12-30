@@ -348,6 +348,7 @@ function changeCard({ id, op, text, outcome, time, until, files, photo, bot }) {
       photo: c.photo,
       trigger: c.trigger || (c.origin ? 'retry' : 'owner'),
       delegated: c.delegated,
+      readOnly: c.readOnly,
       route: c.route?.slice(0, -1),
       report: c.report,
       reportTo: c.reportTo,
