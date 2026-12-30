@@ -491,7 +491,7 @@ test('6. multi-agent delegation: reportBack without readOnly grants full domain 
   undoAction({ undo: saveOp.undo })
   assert.equal(get('habit_log_records', savedRowId), null, 'delegated direct write must be cleanly undoable')
 
-  // Delegated reversible schedule upsert/pause/resume works directly; delete remains owner-only
+  // Delegated reversible schedule upsert/pause/resume/delete all work directly with 1-click undo
   const sched = await tools.call('openlife_schedule', {
     op: 'upsert',
     title: '委派提醒',
@@ -506,10 +506,14 @@ test('6. multi-agent delegation: reportBack without readOnly grants full domain 
   assert.equal(paused.job.enabled, false)
   const resumed = await tools.call('openlife_schedule', { op: 'resume', id: sched.job.id })
   assert.equal(resumed.job.enabled, true)
-  await assert.rejects(
-    () => tools.call('openlife_schedule', { op: 'delete', id: sched.job.id }),
-    /无权执行操作/,
-  )
+  const deleted = await tools.call('openlife_schedule', { op: 'delete', id: sched.job.id })
+  assert.equal(deleted.ok, true)
+  assert.equal(deleted.direct, true)
+  assert.equal(deleted.removed, sched.job.id)
+  assert.equal(get('jobs', sched.job.id), null, 'delegated schedule delete must remove job')
+  const deleteUndo = tools.directOps.at(-1).undo
+  undoAction({ undo: deleteUndo })
+  assert.equal(get('jobs', sched.job.id)?.id, sched.job.id, 'delegated schedule delete must be undoable')
 
   // Delegated openlife_watch(list) and openlife_self(list_versions) are permitted
   const watchList = await tools.call('openlife_watch', { op: 'list' })
