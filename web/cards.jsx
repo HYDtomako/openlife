@@ -598,21 +598,21 @@ function LiveProgressBlock({ card, live }) {
 
   const isQueued = card.state === 'queued'
   const isSending = card.state === 'sending'
-  const isAsyncCoding = card.type === 'app_edit'
+  const isAppEdit = card.type === 'app_edit'
   const startedAt = live?.startedAt || card.updated || card.created || now
   const elapsedMs = Math.max(0, now - startedAt)
   const fallbackLabel = isQueued
     ? '排队等待助手空闲…'
     : isSending
       ? '正在执行外部操作…'
-      : isAsyncCoding
-        ? '正在隔离工作区开发与验证源码…'
+      : isAppEdit
+        ? '正在开发与验证源码…'
         : card.round
           ? `正在继续处理（第 ${card.round + 1} 轮）…`
           : '正在思考…'
   const activeLabel = live?.label || fallbackLabel
   const activeDetail = live?.detail && live.detail !== activeLabel ? live.detail : ''
-  const stage = live?.stage || (isQueued ? 'queued' : isAsyncCoding ? 'coding' : 'thinking')
+  const stage = live?.stage || (isQueued ? 'queued' : isAppEdit ? 'coding' : 'thinking')
   const rawSteps = Array.isArray(live?.steps) ? live.steps.filter((s) => s && s.label) : []
   const hasTrail = rawSteps.length >= 2 || (rawSteps.length === 1 && rawSteps[0].label !== activeLabel)
   const visibleSteps = showAll ? rawSteps : rawSteps.slice(-6)
@@ -780,7 +780,7 @@ export function TaskCard({ card, details = false }) {
   const [long, setLong] = useState(false)
   const snoozed = card.until > Date.now()
   const waiting = isActive(card)
-  const isAsyncCodingRunning = waiting && (card.type === 'app_edit' || card.asyncCoding)
+  const isAppEditRunning = waiting && card.type === 'app_edit'
   const liveProgress = waiting ? resolveCardLive(card, liveMap) : null
   const closed = card.state === 'done'
   const live = !closed && !waiting
@@ -850,7 +850,6 @@ export function TaskCard({ card, details = false }) {
   const otherBots = state.bots.filter((b) => !b.paused && b.id !== card.bot)
   const canReassign =
     !!card.request &&
-    !card.asyncCoding &&
     card.type !== 'app_edit' &&
     otherBots.length > 0 &&
     ['queued', 'running', 'open', 'suggested', 'error', 'cancelled'].includes(card.state)
@@ -879,7 +878,7 @@ export function TaskCard({ card, details = false }) {
                 : card.result?.startsWith('已取消')
                   ? '已取消'
                   : '已处理'
-              : isAsyncCodingRunning
+              : isAppEditRunning
                 ? '源码开发中'
                 : waiting
                   ? label
@@ -891,16 +890,13 @@ export function TaskCard({ card, details = false }) {
                         ? '待回复'
                         : label}
         </b>
-        {isAsyncCodingRunning && <span className="asyncCodingBadge">后台源码开发</span>}
         <button type="button" className="author" onClick={() => go('bot/' + bot.id)}>
           <Avatar bot={bot} size={27} />
           {bot.name}
         </button>
         <span className="sep">·</span>
         <span className="sub">
-          {isAsyncCodingRunning && card.origin === '后台源码开发'
-            ? relative(card.created)
-            : card.origin || (card.starter ? '初次设置' : relative(card.created))}
+          {card.origin || (card.starter ? '初次设置' : relative(card.created))}
         </span>
         {card.group && (
           <span className="sub">
@@ -987,11 +983,6 @@ export function TaskCard({ card, details = false }) {
       )}
       {waiting && <LiveProgressBlock card={card} live={liveProgress} />}
       {card.state === 'running' && !isBackgroundReview(card) && <CardSteerBar card={card} />}
-      {['error', 'cancelled'].includes(card.state) && card.wipDir && (
-        <div className="wipDraftBadge" role="status">
-          已保留半成品草稿 · 点「重试」可接着做
-        </div>
-      )}
       {snoozed && (
         <p className="sub">
           将在 {dateText(card.until)} {clock(card.until)} 提醒
@@ -1063,27 +1054,25 @@ export function TaskCard({ card, details = false }) {
         )}
         {waiting && (
           <span className="sub">
-            {isAsyncCodingRunning
-              ? '独立后台运行 · 对话不阻塞'
-              : card.round
-                ? '继续处理 · 第 ' + (card.round + 1) + ' 轮'
-                : card.supplements
-                  ? '已收到补充'
-                  : card.state === 'queued'
-                    ? '等待助手空闲'
-                    : card.engine === 'antigravity'
-                      ? 'Antigravity'
-                      : card.engine === 'claude'
-                        ? 'Claude Code'
-                        : card.state === 'sending'
-                          ? card.type === 'gmail'
-                            ? 'Gmail'
-                            : card.type === 'notion'
-                              ? 'Notion'
-                              : card.type === 'ext_action'
-                                ? card.action?.module || '扩展操作'
-                                : 'GitHub'
-                          : 'Codex'}
+            {card.round
+              ? '继续处理 · 第 ' + (card.round + 1) + ' 轮'
+              : card.supplements
+                ? '已收到补充'
+                : card.state === 'queued'
+                  ? '等待助手空闲'
+                  : card.engine === 'antigravity'
+                    ? 'Antigravity'
+                    : card.engine === 'claude'
+                      ? 'Claude Code'
+                      : card.state === 'sending'
+                        ? card.type === 'gmail'
+                          ? 'Gmail'
+                          : card.type === 'notion'
+                            ? 'Notion'
+                            : card.type === 'ext_action'
+                              ? card.action?.module || '扩展操作'
+                              : 'GitHub'
+                        : 'Codex'}
           </span>
         )}
         {card.state === 'uncertain' && card.type === 'github' && card.action?.repo && (
@@ -1110,12 +1099,12 @@ export function TaskCard({ card, details = false }) {
         )}
         {waiting && card.state !== 'sending' && (
           <button
-            className={'outline' + (isAsyncCodingRunning ? ' stopCodingBtn' : '')}
+            className={'outline' + (isAppEditRunning ? ' stopCodingBtn' : '')}
             disabled={busy}
             onClick={() => change('stop')}
           >
             <Square />
-            {isAsyncCodingRunning ? '停止开发' : '停止'}
+            {isAppEditRunning ? '停止开发' : '停止'}
           </button>
         )}
         {(closed || card.applied) && !card.undone && card.target && !card.target.startsWith('page/') && (
@@ -1458,7 +1447,7 @@ export function Feed({ route, id }) {
           {bot &&
             !history &&
             cards
-              .filter((c) => c.request && !c.origin && !c.asyncCoding && isActive(c))
+              .filter((c) => c.request && !c.origin && isActive(c))
               .slice(-1)
               .map((c) => (
                 <div className="sent" key={c.id}>

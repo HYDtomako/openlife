@@ -56,7 +56,6 @@ const {
 } = await import('../lib/helper-api.mjs')
 const {
   deterministicFastReply,
-  dispatchAsyncDevelop,
   stopCard,
   getLiveProgress,
   onLiveProgress,
@@ -644,7 +643,7 @@ test('3. Helper API secret hygiene, Ollama no-key support, testHelperApi, summar
   }
 })
 
-test('4. Async openlife_self(develop) runs non-blocking, streams progress, supports stopCard, and completes to open app_edit card', async () => {
+test('4. Dual-layer openlife_self(develop) is removed; only single-layer check/propose/restore remain', async () => {
   const bot = get('bots', 'assistant')
   assert.ok(bot)
   const parentCard = put('cards', {
@@ -658,144 +657,16 @@ test('4. Async openlife_self(develop) runs non-blocking, streams progress, suppo
     files: [],
     photo: '',
   })
-
-  // 4a. openlife_self(op: 'develop') returns IMMEDIATELY while background coder is still running
-  let releaseCoder
-  const coderGate = new Promise((resolve) => {
-    releaseCoder = resolve
-  })
-  let bgPromise = null
-  const seenEvents = []
-  const unsub = onLiveProgress((evt) => seenEvents.push(evt))
-
-  try {
-    const tools = createTools(bot, parentCard, null, {
-      onAsyncDevelop: (params) => {
-        const res = dispatchAsyncDevelop(bot, parentCard, {
-          ...params,
-          _developFn: async (_card, _bot, _task, signal, _surface, { onProgress }) => {
-            onProgress?.({ stage: 'coding', label: '正在隔离工作区修改源码…', detail: 'web/navigation.jsx' })
-            await coderGate
-            if (signal.aborted) throw new Error('已取消')
-            return {
-              type: 'app_edit',
-              title: '顶栏新增状态圆点',
-              body: '已更新顶栏组件并通过构建检查。',
-              action: {
-                key: 'k-async-1',
-                files: { 'navigation.jsx': '// mock' },
-                diffs: [{ file: 'navigation.jsx', path: 'web/navigation.jsx', status: 'modified', diff: '+dot' }],
-                frontend: true,
-                backend: false,
-              },
-            }
-          },
-        })
-        bgPromise = res.promise
-        return res
-      },
-    })
-
-    const t0 = Date.now()
-    const toolRes = await tools.call('openlife_self', {
-      op: 'develop',
-      surface: 'ui',
-      task: '给顶栏加一个状态圆点',
-      title: '顶栏状态圆点',
-    })
-    assert.ok(Date.now() - t0 < 500, 'openlife_self(develop) must return immediately without awaiting coder')
-    assert.equal(toolRes.ok, true)
-    assert.equal(toolRes.async, true)
-    assert.ok(toolRes.cardId)
-    assert.equal(tools.asyncCodingCards.length, 1)
-    assert.equal(tools.asyncCodingCards[0].cardId, toolRes.cardId)
-
-    // Verify background card is running and streaming live progress
-    const runningCard = get('cards', toolRes.cardId)
-    assert.equal(runningCard.type, 'app_edit')
-    assert.equal(runningCard.state, 'running')
-    assert.equal(runningCard.asyncCoding, true)
-    assert.equal(runningCard.parent, parentCard.id)
-    await new Promise((r) => setTimeout(r, 20))
-    const live = getLiveProgress(toolRes.cardId)
-    assert.ok(live)
-    assert.equal(live.stage, 'coding')
-    assert.ok(seenEvents.some((e) => e.type === 'progress' && e.cardId === toolRes.cardId))
-
-    // Complete background coding -> updates in-place to open app_edit approval card & clears live progress
-    releaseCoder()
-    await bgPromise
-    const doneCard = get('cards', toolRes.cardId)
-    assert.equal(doneCard.type, 'app_edit')
-    assert.equal(doneCard.state, 'open')
-    assert.equal(doneCard.title, '顶栏状态圆点')
-    assert.equal(doneCard.action?.key, 'k-async-1')
-    assert.equal(doneCard.action?.diffs?.length, 1)
-    assert.equal(getLiveProgress(toolRes.cardId), null)
-
-    // 4b. stopCard cancels an active async coding card cleanly and aborts its AbortController
-    let aborted = false
-    const cancelDispatch = dispatchAsyncDevelop(bot, parentCard, {
-      task: '一个长时间编译任务',
-      surface: 'full',
-      _developFn: async (_card, _bot, _task, signal) => {
-        await new Promise((resolve) => {
-          signal.addEventListener(
-            'abort',
-            () => {
-              aborted = true
-              resolve()
-            },
-            { once: true },
-          )
-        })
-        throw new Error('已取消')
-      },
-    })
-    const stopped = stopCard(cancelDispatch.cardId)
-    assert.equal(stopped.state, 'cancelled')
-    await cancelDispatch.promise
-    assert.equal(aborted, true)
-    assert.equal(get('cards', cancelDispatch.cardId).state, 'cancelled')
-    assert.equal(getLiveProgress(cancelDispatch.cardId), null)
-
-    // 4c. Failure transitions background card cleanly to state: 'error'
-    const errDispatch = dispatchAsyncDevelop(bot, parentCard, {
-      task: '触发失败测试',
-      surface: 'ui',
-      _developFn: async () => {
-        throw new Error('模拟构建失败')
-      },
-    })
-    await errDispatch.promise
-    const errCard = get('cards', errDispatch.cardId)
-    assert.equal(errCard.state, 'error')
-    assert.match(errCard.body, /模拟构建失败/)
-
-    // 4d. Conversation.send does NOT throw empty-reply error when tools.asyncCodingCards is populated
-    const emptyTools = {
-      definitions: [],
-      cards: [],
-      directOps: [],
-      dispatches: [],
-      asyncCodingCards: [{ cardId: toolRes.cardId, title: '顶栏状态圆点' }],
-      pendingErrors: new Map(),
-    }
-    const emptyReply = await converse(
-      { id: 'p2-empty-async', engine: 'codex', model: 'gpt-6.2-sol', effort: 'low' },
-      mockBin('codex', 'async-empty-text', 'empty-text'),
-      { ...process.env },
-      'dispatch coding',
-      null,
-      '',
-      {},
-      emptyTools,
-    )
-    assert.equal(emptyReply, '')
-    closeConversations()
-  } finally {
-    unsub()
-  }
+  const tools = createTools(bot, parentCard, null)
+  const selfDef = tools.definitions.find((d) => d.name === 'openlife_self')
+  assert.ok(selfDef)
+  assert.equal(selfDef.inputSchema.properties.op.enum.includes('develop'), false)
+  assert.deepEqual(selfDef.inputSchema.properties.op.enum, ['check', 'propose', 'list_versions', 'propose_restore'])
+  await assert.rejects(
+    () => tools.call('openlife_self', { op: 'develop', task: '给顶栏加个小圆点' }),
+    /不支持的工具或参数/,
+  )
+  assert.equal(typeof tools.asyncCodingCards, 'undefined')
 })
 
 test('5. deterministicFastReply handles read-only schedule/goal/bot queries in <50ms without misfiring on mutations', () => {
@@ -1106,133 +977,18 @@ process.exit(res.status ?? 0)
   }
 })
 
-test('7. Async coding resilience: survives outer timeout, delivers approval card, and prevents duplicate launches on retry', async () => {
-  const bot = get('bots', 'assistant')
-  assert.ok(bot)
-
-  // 7a. Outer conversation timeout/error does not cancel background coding; approval card delivers cleanly
-  const parentTimeout = put('cards', {
-    bot: bot.id,
-    type: 'result',
-    state: 'running',
-    trigger: 'owner',
-    request: '开发回归测试专用学习模块页面',
-    title: '正在处理',
-    route: [bot.id],
-    files: [],
-    photo: '',
-  })
-  let releaseBg1
-  const gate1 = new Promise((resolve) => {
-    releaseBg1 = resolve
-  })
-  let devRuns = 0
-  const developMock = async () => {
-    devRuns++
-    await gate1
-    return {
-      type: 'app_edit',
-      title: '上线回归测试学习模块',
-      body: '开发完成，请预览确认',
-      action: { key: 'k-dedup-1', files: { 'study-reg.jsx': '// mock' } },
-    }
-  }
-
-  const d1 = dispatchAsyncDevelop(bot, parentTimeout, {
-    task: '开发回归测试专用学习模块页面',
-    surface: 'full',
-    _developFn: developMock,
-  })
-  assert.equal(d1.reused, false)
-  assert.equal(d1.state, 'running')
-
-  // Simulate outer chat card timing out into error state
-  put('cards', { ...get('cards', parentTimeout.id), state: 'error', body: '等待响应超时，请重试' })
-  assert.equal(get('cards', d1.cardId).state, 'running')
-
-  // 7b. While running, re-dispatching same task (different whitespace/case) from a new chat turn reuses existing card
-  const secondChatCard = put('cards', {
-    bot: bot.id,
-    type: 'result',
-    state: 'running',
-    trigger: 'owner',
-    request: '再帮我开发一次同样的学习模块页面',
-    title: '正在处理',
-    route: [bot.id],
-    files: [],
-    photo: '',
-  })
-  const tools = createTools(bot, secondChatCard, null, {
-    onAsyncDevelop: (params) => dispatchAsyncDevelop(bot, secondChatCard, { ...params, _developFn: developMock }),
-  })
-  const dupToolRes = await tools.call('openlife_self', {
-    op: 'develop',
-    surface: 'full',
-    task: '  开发回归测试专用学习模块页面  \n',
-  })
-  assert.equal(dupToolRes.ok, true)
-  assert.equal(dupToolRes.async, true)
-  assert.equal(dupToolRes.reused, true)
-  assert.equal(dupToolRes.cardId, d1.cardId)
-  assert.match(dupToolRes.note, /正在运行中/)
-  assert.equal(tools.asyncCodingCards[0]?.reused, true)
-  assert.equal(devRuns, 1, 'duplicate dispatch while running must NOT invoke coder a second time')
-
-  // Complete background task -> becomes open approval card
-  releaseBg1()
-  await d1.promise
-  const doneCard = get('cards', d1.cardId)
-  assert.equal(doneCard.type, 'app_edit')
-  assert.equal(doneCard.state, 'open')
-  assert.equal(doneCard.action?.key, 'k-dedup-1')
-
-  // 7c. While approval card is still open, dispatching same task again reuses the open approval card
-  const dupOpenRes = await tools.call('openlife_self', {
-    op: 'develop',
-    surface: 'full',
-    task: '开发回归测试专用学习模块页面',
-  })
-  assert.equal(dupOpenRes.reused, true)
-  assert.equal(dupOpenRes.cardId, d1.cardId)
-  assert.match(dupOpenRes.note, /审批卡已生成/)
-  assert.equal(devRuns, 1, 'duplicate dispatch while approval card is open must NOT re-run coder')
-
-  // 7d. Failed/cancelled async coding card CAN be cleanly restarted (reused: false)
-  const failedDispatch = dispatchAsyncDevelop(bot, parentTimeout, {
-    task: '可重试的失败源码任务',
-    surface: 'ui',
-    _developFn: async () => {
-      throw new Error('模拟首次失败')
-    },
-  })
-  await failedDispatch.promise
-  assert.equal(get('cards', failedDispatch.cardId).state, 'error')
-
-  const restarted = dispatchAsyncDevelop(bot, parentTimeout, {
-    task: '可重试的失败源码任务',
-    surface: 'ui',
-    _developFn: async () => ({
-      type: 'app_edit',
-      title: '重试成功审批卡',
-      body: '已通过',
-      action: { key: 'k-retry-ok', files: {} },
-    }),
-  })
-  assert.equal(restarted.reused, false)
-  assert.notEqual(restarted.cardId, failedDispatch.cardId)
-  await restarted.promise
-  assert.equal(get('cards', restarted.cardId).state, 'open')
-
-  // 7e. HTTP POST /api (op: 'retry') prevents duplicate launches for both running and open child coding cards
-  const httpData = mkdtempSync(join(dir, 'http-dedup-'))
+test('7. Legacy asyncCoding cards are treated purely as history on retry', async () => {
+  const httpData = mkdtempSync(join(dir, 'http-legacy-retry-'))
   const port = await freePort()
   const baseUrl = `http://127.0.0.1:${port}`
   const childEnv = {
     ...process.env,
     OPENLIFE_DATA: httpData,
     OPENLIFE_PORT: String(port),
+    PATH: '',
   }
   delete childEnv.OPENLIFE_STAGE
+  delete childEnv.Path
   const child = spawn(process.execPath, ['server.mjs'], {
     cwd: new URL('..', import.meta.url),
     env: childEnv,
@@ -1252,7 +1008,7 @@ test('7. Async coding resilience: survives outer timeout, delivers approval card
       } catch {}
       await new Promise((r) => setTimeout(r, 150))
     }
-    assert.equal(healthy, true, 'server.mjs should become healthy for retry dedup test')
+    assert.equal(healthy, true, 'server.mjs should become healthy for legacy retry test')
     const html = await (await fetch(baseUrl + '/')).text()
     const csrf = html.match(/name="openlife" content="([^"]+)"/)?.[1]
     assert.ok(csrf)
@@ -1260,104 +1016,43 @@ test('7. Async coding resilience: survives outer timeout, delivers approval card
     const liveDb = new DatabaseSync(join(httpData, 'openlife.sqlite'))
     try {
       const now = Date.now()
-      const insertCard = (card) => {
-        liveDb
-          .prepare('INSERT OR REPLACE INTO items (id, kind, payload, created) VALUES (?, ?, ?, ?)')
-          .run(card.id, 'cards', JSON.stringify(card), card.created || now)
-      }
-
-      // Case A: Outer card timed out while its child async coding card is still running
-      insertCard({
-        id: 'outer-running-1',
-        created: now,
-        bot: 'assistant',
-        type: 'result',
-        state: 'error',
-        trigger: 'owner',
-        request: '开发学习计划防重页面A',
-        title: '等待响应超时',
-        child: 'bg-running-1',
-        files: [],
-        photo: '',
-      })
-      insertCard({
-        id: 'bg-running-1',
-        created: now + 1,
-        bot: 'assistant',
-        type: 'app_edit',
-        state: 'running',
-        trigger: 'async_coding',
-        asyncCoding: true,
-        parent: 'outer-running-1',
-        request: '开发学习计划防重页面A',
-        title: '后台源码开发 · A',
-        files: [],
-        photo: '',
-      })
-
-      // Case B: Outer card timed out and its child async coding card already finished into an open approval card
-      insertCard({
-        id: 'outer-open-1',
-        created: now + 2,
-        bot: 'assistant',
-        type: 'result',
-        state: 'error',
-        trigger: 'owner',
-        request: '开发学习计划防重页面B',
-        title: '等待响应超时',
-        child: 'bg-open-1',
-        files: [],
-        photo: '',
-      })
-      insertCard({
-        id: 'bg-open-1',
-        created: now + 3,
-        bot: 'assistant',
-        type: 'app_edit',
-        state: 'open',
-        trigger: 'async_coding',
-        asyncCoding: true,
-        parent: 'outer-open-1',
-        request: '开发学习计划防重页面B',
-        title: '上线学习计划防重页面B',
-        action: { key: 'k-open-b', files: {} },
-        files: [],
-        photo: '',
-      })
+      liveDb
+        .prepare('INSERT OR REPLACE INTO items (id, kind, payload, created) VALUES (?, ?, ?, ?)')
+        .run(
+          'legacy-async-1',
+          'cards',
+          JSON.stringify({
+            id: 'legacy-async-1',
+            created: now,
+            bot: 'assistant',
+            type: 'app_edit',
+            state: 'error',
+            trigger: 'async_coding',
+            asyncCoding: true,
+            request: '历史异步开发卡片',
+            title: '历史任务',
+            files: [],
+            photo: '',
+          }),
+          now,
+        )
     } finally {
       liveDb.close()
     }
 
-    const rA = await fetch(baseUrl + '/api', {
+    const r = await fetch(baseUrl + '/api', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-openlife': csrf },
-      body: JSON.stringify({ type: 'card', data: { id: 'outer-running-1', op: 'retry' } }),
+      body: JSON.stringify({ type: 'card', data: { id: 'legacy-async-1', op: 'retry' } }),
     })
-    assert.equal(rA.status, 200)
-    const jA = await rA.json()
-    assert.equal(jA.result.child, 'bg-running-1')
-    assert.equal(jA.result.state, 'done')
-    assert.match(jA.result.result, /仍在进行中/)
-
-    const rB = await fetch(baseUrl + '/api', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-openlife': csrf },
-      body: JSON.stringify({ type: 'card', data: { id: 'outer-open-1', op: 'retry' } }),
-    })
-    assert.equal(rB.status, 200)
-    const jB = await rB.json()
-    assert.equal(jB.result.child, 'bg-open-1')
-    assert.equal(jB.result.state, 'done')
-    assert.match(jB.result.result, /审批卡/)
-
-    // Confirm no extra cards were enqueued
+    assert.equal(r.status, 200)
+    const j = await r.json()
+    assert.equal(j.result.state, 'done')
+    assert.ok(j.result.child)
     const snap = await (await fetch(baseUrl + '/api', { headers: { 'x-openlife': csrf } })).json()
-    const createdForAOrB = (snap.cards || []).filter(
-      (c) =>
-        (c.request?.includes('防重页面A') || c.request?.includes('防重页面B')) &&
-        !['outer-running-1', 'bg-running-1', 'outer-open-1', 'bg-open-1'].includes(c.id),
-    )
-    assert.equal(createdForAOrB.length, 0, 'retry must NOT spawn duplicate cards when coding task is active/open')
+    const nextCard = (snap.cards || []).find((c) => c.id === j.result.child)
+    assert.ok(nextCard)
+    assert.ok(!nextCard.asyncCoding, 'retry must enqueue normal single-layer turn, never legacy asyncCoding')
   } finally {
     if (child.exitCode === null && !child.signalCode) {
       const exited = new Promise((resolve) => child.once('exit', resolve))
