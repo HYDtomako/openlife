@@ -12,6 +12,10 @@
   <a href="README.md">简体中文</a> | English
 </p>
 
+[![Watch the OpenLife demo, 2 minutes 16 seconds](docs/openlife-demo.jpg)](https://raw.githubusercontent.com/HYDtomako/openlife/main/docs/openlife-demo.mp4)
+
+[Watch the demo (MP4, 2:16, Mandarin with Chinese subtitles)](https://raw.githubusercontent.com/HYDtomako/openlife/main/docs/openlife-demo.mp4) · See chef delegate tasks and OpenLife add shared bookmarks across assistants.
+
 ---
 
 OpenLife is a local-first personal AI workbench that runs directly on your computer. Talk to your default coordinator assistant (`chef`) or a team of specialized assistants, review outcomes and confirmations on focused cards, and manage goals, schedules, and living memory—all stored locally in SQLite and Markdown on `127.0.0.1`, with no cloud backend and zero telemetry.

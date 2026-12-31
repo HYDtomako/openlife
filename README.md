@@ -12,6 +12,10 @@
   简体中文 | <a href="README_en.md">English</a>
 </p>
 
+[![观看 OpenLife 演示，时长 2 分 16 秒](docs/openlife-demo.jpg)](https://raw.githubusercontent.com/HYDtomako/openlife/main/docs/openlife-demo.mp4)
+
+[观看演示（MP4，2 分 16 秒）](https://raw.githubusercontent.com/HYDtomako/openlife/main/docs/openlife-demo.mp4) · 看 chef 如何分配任务，以及 OpenLife 如何按需添加跨助手收藏功能。
+
 ---
 
 OpenLife 是一个运行在你自己电脑上的个人 AI 工作台：直接和默认总助手 `chef`（或你组建的多助手团队）对话，在卡片上查看结果、回复、确认变更、管理目标与日程。全部数据保存在本机 SQLite 与 Markdown 文件中，仅监听 `127.0.0.1`，无需云端部署，也无任何遥测上报。
