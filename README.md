@@ -12,9 +12,9 @@
   简体中文 | <a href="README_en.md">English</a>
 </p>
 
-[![观看 OpenLife 演示，时长 2 分 16 秒](docs/openlife-demo.jpg)](https://raw.githubusercontent.com/HYDtomako/openlife/main/docs/openlife-demo.mp4)
+https://github.com/user-attachments/assets/bbc3ba72-ff8b-4e29-b7c3-932216bcbf4c
 
-[观看演示（MP4，2 分 16 秒）](https://raw.githubusercontent.com/HYDtomako/openlife/main/docs/openlife-demo.mp4) · 看 chef 如何分配任务，以及 OpenLife 如何按需添加跨助手收藏功能。
+演示视频（2 分 16 秒）· 看 `chef` 如何分配任务，以及 OpenLife 如何按需添加跨助手收藏功能。
 
 ---
 

@@ -12,9 +12,9 @@
   <a href="README.md">简体中文</a> | English
 </p>
 
-[![Watch the OpenLife demo, 2 minutes 16 seconds](docs/openlife-demo.jpg)](https://raw.githubusercontent.com/HYDtomako/openlife/main/docs/openlife-demo.mp4)
+https://github.com/user-attachments/assets/bbc3ba72-ff8b-4e29-b7c3-932216bcbf4c
 
-[Watch the demo (MP4, 2:16, Mandarin with Chinese subtitles)](https://raw.githubusercontent.com/HYDtomako/openlife/main/docs/openlife-demo.mp4) · See chef delegate tasks and OpenLife add shared bookmarks across assistants.
+Demo walkthrough (2:16, Mandarin with Chinese subtitles) · See `chef` delegate tasks and OpenLife add shared bookmarks across assistants.
 
 ---
 
