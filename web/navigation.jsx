@@ -228,7 +228,7 @@ const ACTION_TONE_RANK = {
 
 function runningStageFallback(card) {
   if (!card) return ''
-  if (card.type === 'app_edit' || card.asyncCoding) return '后台源码开发中…'
+  if (card.type === 'app_edit') return '源码开发中…'
   if (card.state === 'queued') return '排队等待中…'
   if (card.state === 'sending') return '正在执行外部操作…'
   return '正在处理中…'

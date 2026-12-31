@@ -76,8 +76,6 @@ import {
   steerCard,
   recover,
   supplement,
-  dispatchAsyncDevelop,
-  findActiveAsyncCoding,
   getLiveProgress,
   allLiveProgress,
   getLiveRevision,
@@ -349,43 +347,6 @@ function changeCard({ id, op, text, outcome, time, until, files, photo, bot }) {
   }
   if (op === 'retry') {
     check(c.state === 'error' || c.state === 'cancelled', '任务已重新运行')
-    if (c.asyncCoding) {
-      const botObj = requireItem('bots', c.bot)
-      const parentObj = c.parent ? get('cards', c.parent) : c
-      const dispatched = dispatchAsyncDevelop(botObj, parentObj, {
-        task: c.request,
-        request: c.request,
-        surface: c.surface || 'full',
-        title: c.title,
-        ...(c.wipDir ? { resumeDir: c.wipDir } : {}),
-      })
-      if (dispatched.reused && dispatched.state === 'open') {
-        return finish('该任务已生成待确认审批卡，请直接审阅', { child: dispatched.cardId })
-      }
-      if (dispatched.reused) {
-        return finish('相同后台开发任务正在进行中，无需重复启动', { child: dispatched.cardId })
-      }
-      return finish('已重新启动后台开发', { child: dispatched.cardId })
-    }
-    const linkedCoding = c.child
-      ? (() => {
-          const linked = get('cards', c.child)
-          return linked?.asyncCoding &&
-            (linked.state === 'running' || (linked.state === 'open' && linked.type === 'app_edit'))
-            ? linked
-            : null
-        })()
-      : null
-    const existingCoding =
-      linkedCoding || findActiveAsyncCoding(c.bot, { task: c.request, parentId: c.id })
-    if (existingCoding) {
-      return finish(
-        existingCoding.state === 'open'
-          ? '后台开发已完成，请直接审阅审批卡'
-          : '后台开发仍在进行中，无需重复启动',
-        { child: existingCoding.id },
-      )
-    }
     const child = enqueue({
       bot: c.bot,
       request: c.request,

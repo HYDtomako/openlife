@@ -287,17 +287,18 @@ const {
   steerConversation,
   DEFAULT_CODER_EFFORT: CONV_DEFAULT_CODER_EFFORT,
 } = await import('../lib/conversation.mjs')
+const evolutionMod = await import('../lib/evolution.mjs')
 const {
   ensureDevWorkspace,
   resetDevWorkspace,
   hasDevWorkspace,
   checkDevWorkspace,
   proposeDevWorkspace,
-  developChange,
-} = await import('../lib/evolution.mjs')
+} = evolutionMod
 const { createTools } = await import('../lib/tools.mjs')
 const { createExtensionContext } = await import('../lib/extensions.mjs')
-const { dispatchAsyncDevelop, steerCard, promptFor } = await import('../lib/agent.mjs')
+const agentMod = await import('../lib/agent.mjs')
+const { steerCard, promptFor } = agentMod
 const { chat } = await import('../lib/continuity.mjs')
 
 const readLogs = (file) =>
@@ -765,94 +766,11 @@ test('5. runWorktreeCoder forces isolated mode (no plugins/apps) and enforces in
   assert.ok(afterUsage - beforeUsage >= 120, 'partial usage must be flushed on idle timeout')
 })
 
-test('6. developChange preserves wipDir on error and resumes via resumeDir; dispatchAsyncDevelop records wipDir', async () => {
-  const devBot = all('bots').find((b) => b.canDevelop)
-  const prevMode = process.env.FAKE_CODEX_MODE
-  try {
-    refreshEngines(() => ({
-      codex: [process.execPath, fakeCodexJs],
-      gh: [process.execPath, fakeGhScript],
-    }))
-
-    const devCard = put('cards', {
-      bot: devBot.id,
-      state: 'running',
-      trigger: 'owner',
-      request: '测试失败保留半成品',
-      route: [devBot.id],
-      files: [],
-      photo: '',
-      title: 'WIP 测试',
-      type: 'result',
-      body: '',
-    })
-    process.env.FAKE_CODEX_MODE = 'wip-fail'
-    let capturedErr = null
-    try {
-      await developChange(devCard, devBot, '测试失败保留半成品', new AbortController().signal, 'full')
-    } catch (err) {
-      capturedErr = err
-    }
-    assert.ok(capturedErr, 'expected developChange to throw on simulated failure')
-    assert.ok(
-      capturedErr.wipDir,
-      'error must carry wipDir when workspace has changes; got error: ' + capturedErr.message,
-    )
-    assert.ok(existsSync(join(capturedErr.wipDir, 'wip-draft.txt')), 'wip draft file must be preserved')
-
-    // Resume via resumeDir sees the preserved wip-draft.txt
-    process.env.FAKE_CODEX_MODE = 'wip-resume-check'
-    const resumed = await developChange(
-      devCard,
-      devBot,
-      '继续上次的半成品',
-      new AbortController().signal,
-      'full',
-      { resumeDir: capturedErr.wipDir },
-    )
-    assert.equal(resumed.type, 'result')
-    assert.match(resumed.body, /saw:partial work/)
-
-    // Clean up preserved temp wipDir
-    rmSync(capturedErr.wipDir, { recursive: true, force: true, maxRetries: 4 })
-    rmSync(capturedErr.wipDir + '.baseline.json', { force: true })
-
-    // dispatchAsyncDevelop stores wipDir and appends retry hint on failure
-    const parentCard = put('cards', {
-      bot: devBot.id,
-      state: 'done',
-      trigger: 'owner',
-      request: '异步开发测试',
-      route: [devBot.id],
-      files: [],
-      photo: '',
-      title: '异步测试',
-      type: 'result',
-      body: '',
-    })
-    const fakeWip = join(dir, 'fake-wip-dir')
-    mkdirSync(fakeWip, { recursive: true })
-    let seenResumeDir = ''
-    const dispatched = dispatchAsyncDevelop(devBot, parentCard, {
-      task: '模拟异步失败保留工作区',
-      resumeDir: fakeWip,
-      _developFn: async (_card, _bot, _task, _sig, _surface, opts) => {
-        seenResumeDir = opts?.resumeDir || ''
-        const err = new Error('模拟中断')
-        err.wipDir = fakeWip
-        throw err
-      },
-    })
-    await dispatched.promise
-    assert.equal(seenResumeDir, fakeWip)
-    const bgCard = get('cards', dispatched.cardId)
-    assert.equal(bgCard.state, 'error')
-    assert.equal(bgCard.wipDir, fakeWip)
-    assert.match(bgCard.body, /已保留半成品工作区/)
-  } finally {
-    process.env.FAKE_CODEX_MODE = prevMode
-    refreshEngines()
-  }
+test('6. Dual-layer coding helpers (developChange/draftChange/dispatchAsyncDevelop) are completely removed', async () => {
+  assert.equal(typeof evolutionMod.developChange, 'undefined')
+  assert.equal(typeof evolutionMod.draftChange, 'undefined')
+  assert.equal(typeof agentMod.dispatchAsyncDevelop, 'undefined')
+  assert.equal(typeof agentMod.findActiveAsyncCoding, 'undefined')
 })
 
 test('7. createExtensionContext exposes read-only ctx.github with connected and disconnected graceful handling', async () => {

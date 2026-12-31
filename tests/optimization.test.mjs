@@ -45,7 +45,7 @@ const {
 const { refreshEngines, engineRuntime, runCoder } = await import('../lib/engines.mjs')
 const { effortFor } = await import('../lib/agent.mjs')
 const { describeToolProgress } = await import('../lib/tools.mjs')
-const { workspaceFingerprint, developChange } = await import('../lib/evolution.mjs')
+const { workspaceFingerprint } = await import('../lib/evolution.mjs')
 
 // Dedicated mock CLI fixture that records full argv, turn/start params, MCP files, and emits progress streams.
 const mockCliPath = join(dir, 'opt-mock-cli.mjs')
@@ -452,8 +452,7 @@ test('4. Live progress events flow across all 3 engines and describeToolProgress
   }
 })
 
-test('5. evolution.mjs workspaceFingerprint detects edits and developChange skips redundant duplicate verify when unchanged', async () => {
-  // Unit test workspaceFingerprint
+test('5. evolution.mjs workspaceFingerprint detects edits and ignores metadata dirs', () => {
   const fpDir = mkdtempSync(join(dir, 'fp-'))
   writeFileSync(join(fpDir, 'a.txt'), 'v1', 'utf8')
   mkdirSync(join(fpDir, '.agents'), { recursive: true })
@@ -469,84 +468,6 @@ test('5. evolution.mjs workspaceFingerprint detects edits and developChange skip
   // File deletion MUST change fingerprint
   unlinkSync(join(fpDir, 'a.txt'))
   assert.notEqual(workspaceFingerprint(fpDir), fp2)
-
-  // End-to-end developChange: when openlife_check passes and workspace is unchanged, final verification is reused!
-  const bot = { id: 'assistant', name: 'chef', engine: 'codex', model: '' }
-  const card = { id: 'c-dev-1', bot: 'assistant', request: '微调样式' }
-
-  // Intercept runCoder via mock binary? developChange calls engines.runCoder -> runWorktreeCoder(bot, binaries[bot.engine], ...)
-  // Note: our mock 'coder-check' runs as codex exec-style only if we simulate codex app-server or claude!
-  // Let's write a tiny claude-protocol coder mock so runWorktreeCoder invokes it cleanly with --mcp-config!
-  const coderMock = join(dir, 'coder-check-cli.mjs')
-  writeFileSync(
-    coderMock,
-    `import { readFileSync, writeFileSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
-import { createInterface } from 'node:readline'
-
-const [mode, ...args] = process.argv.slice(2)
-for await (const _ of createInterface({ input: process.stdin })) {}
-const cssPath = join(process.cwd(), 'web', 'life.css')
-const orig = readFileSync(cssPath, 'utf8')
-writeFileSync(cssPath, orig + '\\n/* verify-skip-test-1 */\\n', 'utf8')
-const idx = args.indexOf('--mcp-config')
-const mcpCfg = idx >= 0 && existsSync(args[idx + 1]) ? JSON.parse(readFileSync(args[idx + 1], 'utf8')) : null
-const url = mcpCfg?.mcpServers?.openlife?.url
-const token = process.env.OPENLIFE_TOOL_TOKEN || ''
-if (url && mode !== 'no-check') {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: { name: 'openlife_check', arguments: { mode: 'validate' } },
-    }),
-  })
-  const payload = await res.json()
-  if (payload?.result?.isError) throw new Error('openlife_check failed: ' + JSON.stringify(payload))
-}
-if (mode === 'dirty-after') {
-  writeFileSync(cssPath, orig + '\\n/* verify-skip-test-2 */\\n', 'utf8')
-}
-console.log(JSON.stringify({
-  type: 'result',
-  session_id: 's-coder',
-  subtype: 'success',
-  result: JSON.stringify({ title: '测试样式微调', body: '已微调样式并通过检查' }),
-}))
-`,
-    'utf8',
-  )
-
-  const claudeBot = { id: 'assistant', name: 'chef', engine: 'claude', model: '' }
-
-  // Case A: openlife_check ran and workspace did NOT change afterward -> skips redundant verifyWorkspaceState
-  refreshEngines(() => ({ claude: [process.execPath, coderMock, 'clean'] }))
-  const cleanEvents = []
-  const cleanDraft = await developChange(card, claudeBot, '微调样式', null, 'ui', {
-    onProgress: (e) => cleanEvents.push(e),
-  })
-  assert.equal(cleanDraft.type, 'app_edit')
-  assert.ok(
-    cleanEvents.some((e) => e.label.includes('已复用通过的构建与沙箱验证结果')),
-    'should reuse verified workspace result without running duplicate verification',
-  )
-  assert.ok(!cleanEvents.some((e) => e.label.includes('正在执行最终构建与沙箱验证')))
-
-  // Case B: workspace edited AFTER openlife_check -> MUST run final verification
-  refreshEngines(() => ({ claude: [process.execPath, coderMock, 'dirty-after'] }))
-  const dirtyEvents = []
-  const dirtyDraft = await developChange(card, claudeBot, '微调样式', null, 'ui', {
-    onProgress: (e) => dirtyEvents.push(e),
-  })
-  assert.equal(dirtyDraft.type, 'app_edit')
-  assert.ok(
-    dirtyEvents.some((e) => e.label.includes('正在执行最终构建与沙箱验证')),
-    'must re-verify when files changed after openlife_check',
-  )
-  assert.ok(dirtyDraft.action.files['life.css'].includes('verify-skip-test-2'))
 })
 
 test('6. server.mjs exposes GET /api/state, SSE GET /api/events with ready/state events, and persists new settings & bot fields', async () => {

@@ -466,11 +466,11 @@ function App() {
               c.type === 'result',
           )
           if (saved) toast(saved.result + ' · ' + saved.title.slice(0, 35))
-          const finishedAsyncEdit = cards.find(
+          const finishedEdit = cards.find(
             (c) => prevPending.has(c.id) && c.type === 'app_edit' && c.state === 'open',
           )
-          if (finishedAsyncEdit && (typeof document === 'undefined' || !document.hidden)) {
-            toast('后台源码开发完成，可审阅改动 · ' + (finishedAsyncEdit.title || '').slice(0, 32))
+          if (finishedEdit && (typeof document === 'undefined' || !document.hidden)) {
+            toast('源码改动已就绪，可审阅 · ' + (finishedEdit.title || '').slice(0, 32))
           }
           if (
             typeof document !== 'undefined' &&
