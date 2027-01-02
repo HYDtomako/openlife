@@ -401,20 +401,25 @@ test('5. Connector tools enforce bot permissions, read-only modes, and approval 
   assert.ok(!noNames.includes('openlife_gmail'))
   assert.ok(!noNames.includes('openlife_notion'))
 
-  // Read-only schedule mode excludes propose_*
-  const tSched = createTools(botWithPerms, makeCard(botWithPerms.id, { trigger: 'schedule' }), ac.signal)
-  assert.deepEqual(tSched.definitions.find((d) => d.name === 'openlife_gmail').inputSchema.properties.op.enum, [
+  // Read-only report mode excludes propose_*
+  const parentCard = makeCard(botWithPerms.id)
+  const tReport = createTools(
+    botWithPerms,
+    makeCard(botWithPerms.id, { trigger: 'handoff', reportTo: parentCard.id, readOnly: true }),
+    ac.signal,
+  )
+  assert.deepEqual(tReport.definitions.find((d) => d.name === 'openlife_gmail').inputSchema.properties.op.enum, [
     'search',
     'read',
     'thread',
     'labels',
   ])
-  assert.deepEqual(tSched.definitions.find((d) => d.name === 'openlife_notion').inputSchema.properties.op.enum, [
+  assert.deepEqual(tReport.definitions.find((d) => d.name === 'openlife_notion').inputSchema.properties.op.enum, [
     'search',
     'read_page',
     'query_database',
   ])
-  assert.deepEqual(tSched.definitions.find((d) => d.name === 'openlife_github').inputSchema.properties.op.enum, [
+  assert.deepEqual(tReport.definitions.find((d) => d.name === 'openlife_github').inputSchema.properties.op.enum, [
     'repos',
     'pulls',
     'issues',
@@ -423,6 +428,53 @@ test('5. Connector tools enforce bot permissions, read-only modes, and approval 
     'tree',
     'file',
   ])
+
+  // Schedule mode without perms still omits connectors
+  const tNoSched = createTools(botNoPerms, makeCard(botNoPerms.id, { trigger: 'schedule' }), ac.signal)
+  const noSchedNames = tNoSched.definitions.map((d) => d.name)
+  assert.ok(!noSchedNames.includes('openlife_github'))
+  assert.ok(!noSchedNames.includes('openlife_gmail'))
+  assert.ok(!noSchedNames.includes('openlife_notion'))
+
+  // Schedule mode on permitted bot exposes propose_* and strictly stages Gate cards (never auto-sends)
+  const tSched = createTools(botWithPerms, makeCard(botWithPerms.id, { trigger: 'schedule' }), ac.signal)
+  assert.ok(tSched.definitions.find((d) => d.name === 'openlife_gmail').inputSchema.properties.op.enum.includes('propose_send'))
+  assert.ok(tSched.definitions.find((d) => d.name === 'openlife_notion').inputSchema.properties.op.enum.includes('propose_write'))
+  assert.ok(tSched.definitions.find((d) => d.name === 'openlife_github').inputSchema.properties.op.enum.includes('propose_write'))
+
+  const schedMail = await tSched.call('openlife_gmail', {
+    op: 'propose_send',
+    operation: 'send',
+    to: 'bob@example.com',
+    subject: '定时草稿',
+    body: '需审批后发送',
+  })
+  assert.equal(schedMail.staged, true)
+  assert.equal(tSched.proposal.type, 'gmail')
+  assert.equal(tSched.directOps.length, 0)
+
+  const tSchedNotion = createTools(botWithPerms, makeCard(botWithPerms.id, { trigger: 'schedule' }), ac.signal)
+  const schedNotion = await tSchedNotion.call('openlife_notion', {
+    op: 'propose_write',
+    operation: 'append',
+    pageId: PAGE_ID,
+    body: '定时追加需审批',
+  })
+  assert.equal(schedNotion.staged, true)
+  assert.equal(tSchedNotion.proposal.type, 'notion')
+  assert.equal(tSchedNotion.directOps.length, 0)
+
+  const tSchedGh = createTools(botWithPerms, makeCard(botWithPerms.id, { trigger: 'schedule' }), ac.signal)
+  const schedGh = await tSchedGh.call('openlife_github', {
+    op: 'propose_write',
+    operation: 'comment',
+    repo: 'octocat/demo',
+    number: 1,
+    body: '定时评论需审批',
+  })
+  assert.equal(schedGh.staged, true)
+  assert.equal(tSchedGh.proposal.type, 'github')
+  assert.equal(tSchedGh.directOps.length, 0)
 
   // Owner mode stages approval cards (never executes writes directly)
   const tOwnerMail = createTools(botWithPerms, makeCard(botWithPerms.id), ac.signal)

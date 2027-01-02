@@ -316,9 +316,25 @@ test('4. openlife_access stages type="access" card with afterTask in owner/deleg
   const delegatedTools = createTools(assistant, delegatedCard, ac.signal)
   assert.ok(delegatedTools.definitions.some((d) => d.name === 'openlife_access'))
 
-  // Schedule, report, and prework modes: openlife_access MUST NOT be exposed and calls rejected
+  // Schedule mode: openlife_access IS allowed, and strictly stages a Gate approval card (never writes secrets directly)
+  const schedCard = makeCard('assistant', { trigger: 'schedule' })
+  const schedTools = createTools(assistant, schedCard, ac.signal)
+  assert.ok(schedTools.definitions.some((d) => d.name === 'openlife_access'))
+  const schedAccess = await schedTools.call('openlife_access', {
+    op: 'request',
+    targetType: 'extension',
+    targetId: 'demo_ext',
+    title: '定时任务检测到缺少密钥',
+    body: '请安全配置 API Key。',
+    fields: [{ key: 'apiKey', label: 'API Key', secret: true, kind: 'password' }],
+  })
+  assert.equal(schedAccess.staged, true)
+  assert.equal(schedAccess.type, 'access')
+  assert.equal(schedTools.proposal.type, 'access')
+  assert.equal(schedTools.directOps.length, 0)
+
+  // Report (readOnly:true) and prework modes: openlife_access MUST NOT be exposed and calls rejected
   for (const extra of [
-    { trigger: 'schedule' },
     { trigger: 'handoff', reportTo: ownerCard.id, readOnly: true },
     { trigger: 'review', prework: true },
   ]) {
