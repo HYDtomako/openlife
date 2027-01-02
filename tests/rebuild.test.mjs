@@ -268,6 +268,7 @@ test('2. Full domain CRUD tools via createTools (schedule, goal, memory, feature
       'openlife_web_fetch',
       'openlife_web_search',
       'openlife_access',
+      'openlife_followup',
     ],
   )
 
@@ -949,7 +950,7 @@ test('10. schedule mode matches owner role-scoped tools, allows reversible direc
   assert.ok(schedPrompt.includes('本领域工具能力'))
   assert.ok(schedPrompt.includes('审批卡'))
   const ownerPrompt = promptFor(ownerCard, healthBot, [], { mem: memBundle, injectMem: true })
-  assert.ok(ownerPrompt.includes('followUp:'))
+  assert.ok(ownerPrompt.includes('openlife_followup'))
 })
 
 test('11. summarizePullFiles and pullDetails return bounded PR metadata, diffs, checks, and survive check-runs errors', async () => {
