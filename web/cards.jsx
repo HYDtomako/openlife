@@ -770,7 +770,7 @@ function CardSteerBar({ card }) {
   )
 }
 export function TaskCard({ card, details = false }) {
-  const { act, botMap, go, show, toast, state, liveMap } = useApp()
+  const { act, botMap, go, show, toast, state, liveMap, focusCard } = useApp()
   const bot = botMap[card.bot]
   const [reply, setReply] = useState(false)
   const [editedTime, setTime] = useState()
@@ -1017,6 +1017,37 @@ export function TaskCard({ card, details = false }) {
           {card.outcome || '回顾'} · {card.feedback}
         </p>
       )}
+      {card.type === 'suggestion' &&
+        card.state === 'suggested' &&
+        Array.isArray(card.replies) &&
+        card.replies.length > 0 &&
+        (() => {
+          const latest = card.replies[card.replies.length - 1]
+          const preview = String(latest?.text || '')
+          const childCard = latest?.child ? state.cards.find((x) => x.id === latest.child) : null
+          return (
+            <p className="sub">
+              已补充追问（{card.replies.length} 条）· 最新：
+              {preview.length > 80 ? preview.slice(0, 80) + '…' : preview}
+              {childCard && (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() =>
+                      isActive(childCard) || ['open', 'suggested'].includes(childCard.state)
+                        ? focusCard(childCard)
+                        : show('trace', childCard)
+                    }
+                  >
+                    查看追问回复
+                  </button>
+                </>
+              )}
+            </p>
+          )
+        })()}
       {reply && (
         <Composer
           fixed={bot.id}
