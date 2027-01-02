@@ -413,6 +413,23 @@ function changeCard({ id, op, text, outcome, time, until, files, photo, bot }) {
   }
   if (c.clarification && ['approve', 'reply'].includes(op))
     check(!['queued', 'running'].includes(get('cards', c.clarification)?.state), '请等助手回答后再处理这张卡')
+  if (op === 'reply' && c.type === 'suggestion') {
+    const answer = str(text, 16000)
+    const child = enqueue({
+      bot: c.bot,
+      request: answer,
+      files,
+      photo,
+      parent: c.id,
+      trigger: 'owner',
+      origin: '追问建议',
+    })
+    const replies = [
+      ...(Array.isArray(c.replies) ? c.replies : []),
+      { at: Date.now(), text: answer, child: child.id },
+    ].slice(-10)
+    return put('cards', { ...c, replies, child: child.id })
+  }
   if (op === 'reply' || op === 'accept') {
     if (op === 'accept') check(c.type === 'suggestion')
     forgetFollowup(c)
