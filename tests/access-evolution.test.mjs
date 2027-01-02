@@ -333,7 +333,7 @@ test('4. openlife_access stages type="access" card with afterTask in owner/deleg
   assert.equal(schedTools.proposal.type, 'access')
   assert.equal(schedTools.directOps.length, 0)
 
-  // Report (readOnly:true) and prework modes: openlife_access MUST NOT be exposed and calls rejected
+  // Report (readOnly:true) and prework modes keep fixed menu for prefix cache, but server strictly rejects calls
   for (const extra of [
     { trigger: 'handoff', reportTo: ownerCard.id, readOnly: true },
     { trigger: 'review', prework: true },
@@ -342,8 +342,8 @@ test('4. openlife_access stages type="access" card with afterTask in owner/deleg
     const roTools = createTools(assistant, roCard, ac.signal)
     assert.equal(
       roTools.definitions.some((d) => d.name === 'openlife_access'),
-      false,
-      `openlife_access must be hidden in ${roTools.mode} mode`,
+      true,
+      `openlife_access stays in fixed menu in ${roTools.mode} mode to preserve prefix cache`,
     )
     await assert.rejects(
       () =>
@@ -352,8 +352,9 @@ test('4. openlife_access stages type="access" card with afterTask in owner/deleg
           targetType: 'notion',
           title: '禁止在只读模式请求授权',
         }),
-      /不支持的工具或参数/,
+      /无权执行操作|安全授权卡片/,
     )
+    assert.equal(roTools.cards.length, 0)
   }
 
   // promptFor mentions openlife_access and forbids pasting secrets in chat

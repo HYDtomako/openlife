@@ -467,7 +467,10 @@ test('6. multi-agent delegation: reportBack without readOnly grants full domain 
   assert.equal(tools.reportOnly, false)
 
   const defNames = tools.definitions.map((d) => d.name)
-  assert.ok(defNames.includes('openlife_watch'), 'delegated turn must expose openlife_watch')
+  assert.ok(
+    !defNames.includes('openlife_watch'),
+    'delegated turn without bot.github keeps fixed role menu without openlife_watch',
+  )
   assert.ok(
     !defNames.includes('openlife_self'),
     'non-developer delegated turn must NOT expose openlife_self',
@@ -519,8 +522,10 @@ test('6. multi-agent delegation: reportBack without readOnly grants full domain 
   assert.equal(get('jobs', sched.job.id)?.id, sched.job.id, 'delegated schedule delete must be undoable')
 
   // Delegated openlife_watch(list) is permitted; non-developer bot cannot call openlife_self
-  const watchList = await tools.call('openlife_watch', { op: 'list' })
-  assert.equal(watchList.connected, false)
+  await assert.rejects(
+    () => tools.call('openlife_watch', { op: 'list' }),
+    /不支持的工具或参数/,
+  )
   await assert.rejects(
     () => tools.call('openlife_self', { op: 'list_versions' }),
     /不支持的工具或参数|不是开发助手/,

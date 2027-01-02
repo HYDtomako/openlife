@@ -217,21 +217,52 @@ test('2. openlife_team normalizes recipient/message aliases, resolves bot name, 
   )
 })
 
-test('3. toolsSignature is identical between schedule and owner modes, while report/readOnly differs', () => {
+test('3. toolsSignature stays identical across all modes for the same bot to preserve prefix cache, changing only on role permission changes', async () => {
   const ac = new AbortController()
-  const schedTools = createTools(newsBot, makeCard(newsBot.id, { trigger: 'schedule' }), ac.signal)
   const ownerTools = createTools(newsBot, makeCard(newsBot.id, { trigger: 'owner' }), ac.signal)
-  const ownerTools2 = createTools(newsBot, makeCard(newsBot.id, { trigger: 'owner' }), ac.signal)
+  const schedTools = createTools(newsBot, makeCard(newsBot.id, { trigger: 'schedule' }), ac.signal)
+  const delegatedTools = createTools(
+    newsBot,
+    makeCard(newsBot.id, { trigger: 'handoff', delegated: true }),
+    ac.signal,
+  )
   const parent = makeCard(chief.id, { trigger: 'owner' })
   const reportTools = createTools(
     newsBot,
     makeCard(newsBot.id, { trigger: 'handoff', reportTo: parent.id, readOnly: true }),
     ac.signal,
   )
+  const preworkTools = createTools(
+    newsBot,
+    makeCard(newsBot.id, { trigger: 'review', prework: true }),
+    ac.signal,
+  )
 
-  assert.equal(toolsSignature(schedTools), toolsSignature(ownerTools))
-  assert.equal(toolsSignature(ownerTools), toolsSignature(ownerTools2))
-  assert.notEqual(toolsSignature(reportTools), toolsSignature(ownerTools))
+  const sig = toolsSignature(ownerTools)
+  assert.equal(toolsSignature(schedTools), sig)
+  assert.equal(toolsSignature(delegatedTools), sig)
+  assert.equal(toolsSignature(reportTools), sig)
+  assert.equal(toolsSignature(preworkTools), sig)
+
+  // Server still enforces read-only blocking in report mode even with the fixed menu
+  await assert.rejects(
+    () =>
+      reportTools.call('openlife_memory', {
+        op: 'upsert',
+        scope: 'bot',
+        topic: 'readonly-test',
+        text: '不允许写入',
+      }),
+    /无权执行操作/,
+  )
+
+  // Only an actual role permission change (e.g. granting GitHub) changes toolsSignature
+  const withGhTools = createTools(
+    { ...newsBot, github: true },
+    makeCard(newsBot.id, { trigger: 'owner' }),
+    ac.signal,
+  )
+  assert.notEqual(toolsSignature(withGhTools), sig)
 })
 
 test('4. agent.scheduleResult loads, injects prompt guidance, allows direct saveBrief in schedule mode while blocking cross-bot/gating destructive actions', async () => {

@@ -1114,12 +1114,7 @@ test('13. prework tool mode allows read-only research + github Gate comment stag
   assert.ok(preNames.includes('openlife_goal'))
   assert.ok(preNames.includes('openlife_schedule'))
   assert.ok(preNames.includes('openlife_team'))
-  assert.ok(!preNames.includes('openlife_self'), 'prework must never expose openlife_self')
-
-  assert.deepEqual(
-    tPre.definitions.find((d) => d.name === 'openlife_watch').inputSchema.properties.op.enum,
-    ['list', 'inspect_pr'],
-  )
+  assert.ok(preNames.includes('openlife_self'), 'prework keeps fixed role menu for prefix cache')
 
   // Read-only research calls succeed
   const feat = await tPre.call('openlife_feature', { op: 'read', module: 'habit_log' })
@@ -1202,11 +1197,15 @@ test('13. prework tool mode allows read-only research + github Gate comment stag
     /无权执行操作/,
   )
   await assert.rejects(
-    () => tPre.call('openlife_self', { op: 'develop', task: '改源码' }),
-    /不支持的工具或参数/,
+    () => tPre.call('openlife_self', { op: 'list_versions' }),
+    /无权执行操作/,
+  )
+  await assert.rejects(
+    () => tPre.call('openlife_self', { op: 'propose', title: '改源码', body: '禁止' }),
+    /无权执行操作/,
   )
 
-  // Bot WITHOUT github in prework mode omits openlife_watch and openlife_card(create)
+  // Bot WITHOUT github in prework mode omits openlife_watch and server blocks github card creation
   const noGhCard = makeRunningCard(HEALTH_BOT_ID, {
     trigger: 'review',
     prework: true,
@@ -1216,10 +1215,6 @@ test('13. prework tool mode allows read-only research + github Gate comment stag
   const tPreNoGh = createTools(healthBot, noGhCard, ac.signal)
   assert.equal(tPreNoGh.mode, 'prework')
   assert.ok(!tPreNoGh.definitions.some((d) => d.name === 'openlife_watch'))
-  assert.deepEqual(
-    tPreNoGh.definitions.find((d) => d.name === 'openlife_card').inputSchema.properties.op.enum,
-    ['list', 'search'],
-  )
   await assert.rejects(
     () =>
       tPreNoGh.call('openlife_card', {
@@ -1230,7 +1225,7 @@ test('13. prework tool mode allows read-only research + github Gate comment stag
         number: 1,
         body: 'nope',
       }),
-    /无权执行操作/,
+    /GitHub 未连接或权限已变更/,
   )
 
   put('settings', { ...get('settings', 'main'), github: null })

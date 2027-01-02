@@ -401,33 +401,49 @@ test('5. Connector tools enforce bot permissions, read-only modes, and approval 
   assert.ok(!noNames.includes('openlife_gmail'))
   assert.ok(!noNames.includes('openlife_notion'))
 
-  // Read-only report mode excludes propose_*
+  // Read-only report mode keeps the fixed role menu for prefix cache, but server strictly blocks propose_*
   const parentCard = makeCard(botWithPerms.id)
   const tReport = createTools(
     botWithPerms,
     makeCard(botWithPerms.id, { trigger: 'handoff', reportTo: parentCard.id, readOnly: true }),
     ac.signal,
   )
-  assert.deepEqual(tReport.definitions.find((d) => d.name === 'openlife_gmail').inputSchema.properties.op.enum, [
-    'search',
-    'read',
-    'thread',
-    'labels',
-  ])
-  assert.deepEqual(tReport.definitions.find((d) => d.name === 'openlife_notion').inputSchema.properties.op.enum, [
-    'search',
-    'read_page',
-    'query_database',
-  ])
-  assert.deepEqual(tReport.definitions.find((d) => d.name === 'openlife_github').inputSchema.properties.op.enum, [
-    'repos',
-    'pulls',
-    'issues',
-    'issue',
-    'pr_details',
-    'tree',
-    'file',
-  ])
+  assert.ok(tReport.definitions.find((d) => d.name === 'openlife_gmail').inputSchema.properties.op.enum.includes('propose_send'))
+  assert.ok(tReport.definitions.find((d) => d.name === 'openlife_notion').inputSchema.properties.op.enum.includes('propose_write'))
+  assert.ok(tReport.definitions.find((d) => d.name === 'openlife_github').inputSchema.properties.op.enum.includes('propose_write'))
+  await assert.rejects(
+    () =>
+      tReport.call('openlife_gmail', {
+        op: 'propose_send',
+        operation: 'send',
+        to: 'alice@example.com',
+        subject: '禁止发送',
+        body: '只读调查',
+      }),
+    /当前轮次无权生成/,
+  )
+  await assert.rejects(
+    () =>
+      tReport.call('openlife_notion', {
+        op: 'propose_write',
+        operation: 'comment',
+        pageId: '11111111-1111-1111-1111-111111111111',
+        body: '只读调查',
+      }),
+    /当前轮次无权生成/,
+  )
+  await assert.rejects(
+    () =>
+      tReport.call('openlife_github', {
+        op: 'propose_write',
+        operation: 'comment',
+        repo: 'owner/repo',
+        number: 1,
+        body: '只读调查',
+      }),
+    /当前轮次无权生成/,
+  )
+  assert.equal(tReport.cards.length, 0)
 
   // Schedule mode without perms still omits connectors
   const tNoSched = createTools(botNoPerms, makeCard(botNoPerms.id, { trigger: 'schedule' }), ac.signal)
