@@ -791,20 +791,24 @@ test('9. mcp.mjs tools/list returns [] with no active turn and strictly matches 
   }
 })
 
-test('10. schedule mode tools are strictly read-only and promptFor includes schedule/followUp guidance', async () => {
+test('10. schedule mode matches owner role-scoped tools, allows reversible direct writes with undo, keeps Gate/isolation, and updates promptFor', async () => {
   const healthBot = get('bots', HEALTH_BOT_ID)
   const assistant = get('bots', 'assistant')
   const ac = new AbortController()
 
-  // Bot without github -> openlife_watch omitted
+  // Bot without github / without canDevelop -> schedule toolset matches owner toolset exactly
   const schedCard = makeRunningCard(HEALTH_BOT_ID, {
     trigger: 'schedule',
     origin: '每日饮食检查',
     request: '检查今日饮食记录',
   })
+  const ownerCard = makeRunningCard(HEALTH_BOT_ID, { request: '今晚我打算 11 点半前睡觉' })
   const tSched = createTools(healthBot, schedCard, ac.signal)
+  const tOwner = createTools(healthBot, ownerCard, ac.signal)
   assert.equal(tSched.mode, 'schedule')
+  assert.equal(tSched.reportOnly, false)
   const names = tSched.definitions.map((d) => d.name)
+  assert.deepEqual(names, tOwner.definitions.map((d) => d.name))
   assert.ok(names.includes('openlife_feature'))
   assert.ok(names.includes('openlife_memory'))
   assert.ok(names.includes('openlife_schedule'))
@@ -814,6 +818,13 @@ test('10. schedule mode tools are strictly read-only and promptFor includes sche
   assert.ok(names.includes('openlife_web_fetch'))
   assert.ok(!names.includes('openlife_self'))
   assert.ok(!names.includes('openlife_watch'), 'schedule mode without bot.github must omit openlife_watch')
+  assert.ok(!names.includes('openlife_github'), 'schedule mode without bot.github must omit openlife_github')
+
+  // Unauthorized tool call without github is still rejected
+  await assert.rejects(
+    () => tSched.call('openlife_watch', { op: 'list' }),
+    /不支持的工具或参数/,
+  )
 
   // Reads are allowed
   const feat = await tSched.call('openlife_feature', { op: 'read', module: 'habit_log' })
@@ -823,64 +834,120 @@ test('10. schedule mode tools are strictly read-only and promptFor includes sche
   const jobs = await tSched.call('openlife_schedule', { op: 'list' })
   assert.ok(Array.isArray(jobs.items))
 
-  // All writes are rejected in schedule mode
-  await assert.rejects(
-    () =>
-      tSched.call('openlife_feature', {
-        op: 'invoke',
-        module: 'habit_log',
-        action: 'save',
-        input: { day: '2026-12-23', cost: 20 },
-      }),
-    /无权执行操作/,
-  )
-  await assert.rejects(
-    () => tSched.call('openlife_memory', { op: 'upsert', scope: 'bot', topic: 't', text: 'v' }),
-    /无权执行操作/,
-  )
-  await assert.rejects(
-    () =>
-      tSched.call('openlife_schedule', {
-        op: 'upsert',
-        title: '写测试',
-        prompt: 'p',
-        day: '2099-01-01',
-        time: '10:00',
-        repeat: 'once',
-      }),
-    /无权执行操作/,
-  )
-  await assert.rejects(
-    () => tSched.call('openlife_card', { op: 'create', kind: 'result', title: 'x', body: 'y' }),
-    /无权执行操作/,
-  )
-  await assert.rejects(
-    () => tSched.call('openlife_team', { op: 'message', bot: 'assistant', task: 'hi' }),
-    /无权执行操作/,
-  )
+  // Safe reversible direct writes in the bot's own space succeed and are undoable
+  const savedFeat = await tSched.call('openlife_feature', {
+    op: 'invoke',
+    module: 'habit_log',
+    action: 'save',
+    input: { day: '2026-12-23', cost: 20 },
+  })
+  assert.equal(savedFeat.ok, true)
+  assert.equal(savedFeat.direct, true)
+  assert.equal(savedFeat.undoable, true)
+  const featOp = tSched.directOps.at(-1)
+  const savedRow = all('habit_log_records').find((r) => r.day === '2026-12-23')
+  assert.ok(savedRow)
 
-  // Bot WITH github gets openlife_watch(list) only (start/stop rejected)
+  // Destructive extension action (not in directActions) still stages a Gate card
+  const gatedRemove = await tSched.call('openlife_feature', {
+    op: 'invoke',
+    module: 'habit_log',
+    action: 'remove',
+    input: { id: savedRow.id },
+  })
+  assert.equal(gatedRemove.staged, true)
+  assert.equal(gatedRemove.type, 'local')
+  assert.ok(all('habit_log_records').find((r) => r.id === savedRow.id), 'remove must not execute directly')
+
+  // Undo the direct feature write
+  undoAction({ undo: featOp.undo })
+  assert.equal(all('habit_log_records').find((r) => r.day === '2026-12-23'), undefined)
+
+  // Memory upsert direct + undo
+  const savedMem = await tSched.call('openlife_memory', {
+    op: 'upsert',
+    scope: 'bot',
+    topic: 'sched-test',
+    text: 'v',
+  })
+  assert.equal(savedMem.ok, true)
+  assert.equal(savedMem.direct, true)
+  assert.equal(savedMem.undoable, true)
+  assert.ok(listMemory('bot', HEALTH_BOT_ID).items.some((i) => i.topic === 'sched-test'))
+  undoAction({ undo: tSched.directOps.at(-1).undo })
+  assert.ok(!listMemory('bot', HEALTH_BOT_ID).items.some((i) => i.topic === 'sched-test'))
+
+  // Schedule upsert direct + undo
+  const savedJob = await tSched.call('openlife_schedule', {
+    op: 'upsert',
+    title: '写测试',
+    prompt: 'p',
+    day: '2099-01-01',
+    time: '10:00',
+    repeat: 'once',
+  })
+  assert.equal(savedJob.ok, true)
+  assert.equal(savedJob.direct, true)
+  assert.equal(savedJob.undoable, true)
+  assert.ok(get('jobs', savedJob.job.id))
+  undoAction({ undo: tSched.directOps.at(-1).undo })
+  assert.equal(get('jobs', savedJob.job.id), null)
+
+  // Team message is allowed in schedule mode
+  const teamMsg = await tSched.call('openlife_team', { op: 'message', bot: 'assistant', task: 'hi' })
+  assert.equal(teamMsg.ok, true)
+  assert.equal(teamMsg.queued, true)
+
+  // Bot WITH github gets full openlife_watch in schedule mode (matching owner)
   const assistantSchedCard = makeRunningCard('assistant', {
     trigger: 'schedule',
     origin: '每日汇总',
     request: '检查关注仓库',
   })
+  const assistantOwnerCard = makeRunningCard('assistant', { request: '检查关注仓库' })
   const tAssistantSched = createTools(assistant, assistantSchedCard, ac.signal)
+  const tAssistantOwner = createTools(assistant, assistantOwnerCard, ac.signal)
   const watchDef = tAssistantSched.definitions.find((d) => d.name === 'openlife_watch')
-  assert.ok(watchDef, 'schedule mode with bot.github should expose openlife_watch read-only ops')
-  assert.deepEqual(watchDef.inputSchema.properties.op.enum, ['list', 'inspect_pr'])
+  const ownerWatchDef = tAssistantOwner.definitions.find((d) => d.name === 'openlife_watch')
+  assert.ok(watchDef, 'schedule mode with bot.github should expose openlife_watch')
+  assert.deepEqual(watchDef.inputSchema.properties.op.enum, ownerWatchDef.inputSchema.properties.op.enum)
+  assert.ok(watchDef.inputSchema.properties.op.enum.includes('start'))
+  assert.ok(watchDef.inputSchema.properties.op.enum.includes('stop'))
   const watchList = await tAssistantSched.call('openlife_watch', { op: 'list' })
   assert.equal(watchList.connected, false)
-  await assert.rejects(
-    () => tAssistantSched.call('openlife_watch', { op: 'start', repo: 'octocat/demo' }),
-    /无权执行操作/,
-  )
 
-  // promptFor checks: schedule read-only note + owner followUp guidance
+  // With github connected, start/stop run directly with undo in schedule mode
+  const prevSettings = get('settings', 'main')
+  const prevWatches = new Set(all('watches').map((w) => w.id))
+  try {
+    put('settings', { ...prevSettings, github: 'octocat' })
+    const tWatchConnected = createTools(assistant, assistantSchedCard, ac.signal)
+    const started = await tWatchConnected.call('openlife_watch', { op: 'start', repo: 'octocat/demo' })
+    assert.equal(started.ok, true)
+    assert.equal(started.direct, true)
+    assert.equal(started.undoable, true)
+    assert.ok(all('watches').some((w) => w.repo === 'octocat/demo'))
+    const stopped = await tWatchConnected.call('openlife_watch', { op: 'stop', repo: 'octocat/demo' })
+    assert.equal(stopped.ok, true)
+    assert.equal(stopped.direct, true)
+    assert.equal(stopped.undoable, true)
+    assert.ok(!all('watches').some((w) => w.repo === 'octocat/demo'))
+    undoAction({ undo: tWatchConnected.directOps.at(-1).undo })
+    assert.ok(all('watches').some((w) => w.repo === 'octocat/demo'))
+  } finally {
+    for (const w of all('watches')) {
+      if (!prevWatches.has(w.id)) drop('watches', w.id)
+    }
+    put('settings', prevSettings)
+  }
+
+  // promptFor checks: schedule no longer says 只读模式, clearly explains role capabilities & Gate approval
   const memBundle = memoryPromptBundle(healthBot.id)
   const schedPrompt = promptFor(schedCard, healthBot, [], { mem: memBundle, injectMem: true })
-  assert.ok(schedPrompt.includes('定时日程检查（只读模式）'))
-  const ownerCard = makeRunningCard(HEALTH_BOT_ID, { request: '今晚我打算 11 点半前睡觉' })
+  assert.ok(!schedPrompt.includes('只读模式'))
+  assert.ok(schedPrompt.includes('定时日程任务'))
+  assert.ok(schedPrompt.includes('本领域工具能力'))
+  assert.ok(schedPrompt.includes('审批卡'))
   const ownerPrompt = promptFor(ownerCard, healthBot, [], { mem: memBundle, injectMem: true })
   assert.ok(ownerPrompt.includes('followUp:'))
 })
@@ -1047,12 +1114,7 @@ test('13. prework tool mode allows read-only research + github Gate comment stag
   assert.ok(preNames.includes('openlife_goal'))
   assert.ok(preNames.includes('openlife_schedule'))
   assert.ok(preNames.includes('openlife_team'))
-  assert.ok(!preNames.includes('openlife_self'), 'prework must never expose openlife_self')
-
-  assert.deepEqual(
-    tPre.definitions.find((d) => d.name === 'openlife_watch').inputSchema.properties.op.enum,
-    ['list', 'inspect_pr'],
-  )
+  assert.ok(preNames.includes('openlife_self'), 'prework keeps fixed role menu for prefix cache')
 
   // Read-only research calls succeed
   const feat = await tPre.call('openlife_feature', { op: 'read', module: 'habit_log' })
@@ -1135,11 +1197,15 @@ test('13. prework tool mode allows read-only research + github Gate comment stag
     /无权执行操作/,
   )
   await assert.rejects(
-    () => tPre.call('openlife_self', { op: 'develop', task: '改源码' }),
-    /不支持的工具或参数/,
+    () => tPre.call('openlife_self', { op: 'list_versions' }),
+    /无权执行操作/,
+  )
+  await assert.rejects(
+    () => tPre.call('openlife_self', { op: 'propose', title: '改源码', body: '禁止' }),
+    /无权执行操作/,
   )
 
-  // Bot WITHOUT github in prework mode omits openlife_watch and openlife_card(create)
+  // Bot WITHOUT github in prework mode omits openlife_watch and server blocks github card creation
   const noGhCard = makeRunningCard(HEALTH_BOT_ID, {
     trigger: 'review',
     prework: true,
@@ -1149,10 +1215,6 @@ test('13. prework tool mode allows read-only research + github Gate comment stag
   const tPreNoGh = createTools(healthBot, noGhCard, ac.signal)
   assert.equal(tPreNoGh.mode, 'prework')
   assert.ok(!tPreNoGh.definitions.some((d) => d.name === 'openlife_watch'))
-  assert.deepEqual(
-    tPreNoGh.definitions.find((d) => d.name === 'openlife_card').inputSchema.properties.op.enum,
-    ['list', 'search'],
-  )
   await assert.rejects(
     () =>
       tPreNoGh.call('openlife_card', {
@@ -1163,7 +1225,7 @@ test('13. prework tool mode allows read-only research + github Gate comment stag
         number: 1,
         body: 'nope',
       }),
-    /无权执行操作/,
+    /GitHub 未连接或权限已变更/,
   )
 
   put('settings', { ...get('settings', 'main'), github: null })

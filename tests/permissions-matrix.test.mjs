@@ -294,7 +294,7 @@ test('3. delegated handoff (with & without reportTo) allows reversible internal 
   )
 })
 
-test('4. report summary, schedule, and prework modes remain read-only while still allowing lookups', async () => {
+test('4. report summary and prework remain read-only while schedule allows reversible writes with undo and gates external writes', async () => {
   const ac = new AbortController()
   // report summary (trigger: 'report', no reportTo)
   const reportSummary = makeCard(chief.id, { trigger: 'report', report: { from: 'news', title: '已处理', body: 'ok' } })
@@ -310,15 +310,55 @@ test('4. report summary, schedule, and prework modes remain read-only while stil
   const rPrompt = agentMod.promptFor(reportSummary, chief, [], { mem: { sharedText: '', botText: '' }, injectMem: false })
   assert.ok(rPrompt.includes('协作回报汇总（只读模式）'))
 
-  // schedule mode
+  // schedule mode: reversible internal writes succeed with 1-click undo; external writes still stage Gate cards
   const schedCard = makeCard(chief.id, { trigger: 'schedule' })
   const st = createTools(chief, schedCard, ac.signal)
   assert.equal(st.mode, 'schedule')
+  assert.equal(st.reportOnly, false)
   assert.ok(Array.isArray((await st.call('openlife_schedule', { op: 'list' })).items))
-  await assert.rejects(
-    () => st.call('openlife_memory', { op: 'upsert', scope: 'bot', topic: 'k', text: 'v' }),
-    /无权执行操作/,
-  )
+
+  const sm = await st.call('openlife_memory', { op: 'upsert', scope: 'bot', topic: 'sched-k', text: 'v' })
+  assert.equal(sm.ok, true)
+  assert.equal(sm.direct, true)
+  assert.equal(sm.undoable, true)
+  undoAction({ undo: st.directOps.at(-1).undo })
+
+  const sj = await st.call('openlife_schedule', {
+    op: 'upsert',
+    title: '日程直写测试',
+    prompt: 'check',
+    day: '2099-08-02',
+    time: '09:00',
+    repeat: 'once',
+  })
+  assert.equal(sj.ok, true)
+  assert.equal(sj.direct, true)
+  assert.equal(sj.undoable, true)
+  assert.ok(get('jobs', sj.job.id))
+  undoAction({ undo: st.directOps.at(-1).undo })
+  assert.equal(get('jobs', sj.job.id), null)
+
+  const gatedGh = await st.call('openlife_github', {
+    op: 'propose_write',
+    operation: 'comment',
+    repo: 'owner/repo',
+    number: 2,
+    body: 'scheduled comment draft',
+  })
+  assert.equal(gatedGh.staged, true)
+  assert.equal(gatedGh.type, 'github')
+
+  const stMail = createTools(chief, makeCard(chief.id, { trigger: 'schedule' }), ac.signal)
+  const gatedMail = await stMail.call('openlife_gmail', {
+    op: 'propose_send',
+    operation: 'send',
+    to: 'friend@example.com',
+    subject: 'Scheduled',
+    body: 'Draft body',
+  })
+  assert.equal(gatedMail.staged, true)
+  assert.equal(gatedMail.type, 'gmail')
+  assert.equal(stMail.directOps.length, 0)
 
   // prework mode
   const preworkCard = makeCard(chief.id, { trigger: 'review', prework: true })

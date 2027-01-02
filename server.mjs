@@ -360,6 +360,7 @@ function changeCard({ id, op, text, outcome, time, until, files, photo, bot }) {
       reportTo: c.reportTo,
       parent: c.parent,
       jobId: c.jobId,
+      scheduledAt: c.scheduledAt,
       goalId: c.goalId,
       manual: c.manual,
       targetDay: c.targetDay,

@@ -316,9 +316,25 @@ test('4. openlife_access stages type="access" card with afterTask in owner/deleg
   const delegatedTools = createTools(assistant, delegatedCard, ac.signal)
   assert.ok(delegatedTools.definitions.some((d) => d.name === 'openlife_access'))
 
-  // Schedule, report, and prework modes: openlife_access MUST NOT be exposed and calls rejected
+  // Schedule mode: openlife_access IS allowed, and strictly stages a Gate approval card (never writes secrets directly)
+  const schedCard = makeCard('assistant', { trigger: 'schedule' })
+  const schedTools = createTools(assistant, schedCard, ac.signal)
+  assert.ok(schedTools.definitions.some((d) => d.name === 'openlife_access'))
+  const schedAccess = await schedTools.call('openlife_access', {
+    op: 'request',
+    targetType: 'extension',
+    targetId: 'demo_ext',
+    title: '定时任务检测到缺少密钥',
+    body: '请安全配置 API Key。',
+    fields: [{ key: 'apiKey', label: 'API Key', secret: true, kind: 'password' }],
+  })
+  assert.equal(schedAccess.staged, true)
+  assert.equal(schedAccess.type, 'access')
+  assert.equal(schedTools.proposal.type, 'access')
+  assert.equal(schedTools.directOps.length, 0)
+
+  // Report (readOnly:true) and prework modes keep fixed menu for prefix cache, but server strictly rejects calls
   for (const extra of [
-    { trigger: 'schedule' },
     { trigger: 'handoff', reportTo: ownerCard.id, readOnly: true },
     { trigger: 'review', prework: true },
   ]) {
@@ -326,8 +342,8 @@ test('4. openlife_access stages type="access" card with afterTask in owner/deleg
     const roTools = createTools(assistant, roCard, ac.signal)
     assert.equal(
       roTools.definitions.some((d) => d.name === 'openlife_access'),
-      false,
-      `openlife_access must be hidden in ${roTools.mode} mode`,
+      true,
+      `openlife_access stays in fixed menu in ${roTools.mode} mode to preserve prefix cache`,
     )
     await assert.rejects(
       () =>
@@ -336,8 +352,9 @@ test('4. openlife_access stages type="access" card with afterTask in owner/deleg
           targetType: 'notion',
           title: '禁止在只读模式请求授权',
         }),
-      /不支持的工具或参数/,
+      /无权执行操作|安全授权卡片/,
     )
+    assert.equal(roTools.cards.length, 0)
   }
 
   // promptFor mentions openlife_access and forbids pasting secrets in chat
